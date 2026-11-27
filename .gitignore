@@ -1,0 +1,27 @@
+# Логи, кэш и блокировки
+logs/
+cache/
+locks/
+tests/locks/
+*.log
+*.jsonl
+
+# Конфигурации и секреты
+config.php
+config/moderation_words.php
+.env
+.env.*
+config.local.php
+
+# Инструкции и рабочие файлы AI-агентов (локально, не для публичного GitHub)
+GEMINI.md
+AGENTS.md
+.gemini/
+docs/agents/
+tasks/
+
+# Системные файлы и IDE
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
