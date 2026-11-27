@@ -95,6 +95,51 @@ php set_webhook.php set
 
 ---
 
+## Запуск и настройка ЮKassa MCP
+
+### 1. Схема работы агента платных закрепов
+1. Пользователь подаёт объявление в боте **MAX** и выбирает платный закреп в топе канала (`6 ч`, `12 ч` или `24 ч`).
+2. Мультимодальная модель через **OpenRouter Vision + Tool Calling** (`OPENROUTER_PIN_MODEL`) проверяет текст и все фото объявления и при отсутствии запрещённого контента автономно формирует `tool_calls` для `create_payment`.
+3. Бот через [`YooKassaMcpClient`](classes/YooKassaMcpClient.php) отправляет JSON-RPC 2.0 запрос `tools/call` на официальный MCP-сервер **`https://mcp.yookassa.ru`**.
+4. **ЮKassa** возвращает платёжную ссылку (`confirmation_url`), по которой пользователь оплачивает закреп (в тестовом магазине — тестовой банковской картой; в боевом — картой, СБП, ЮMoney и др.).
+5. После подтверждения оплаты (`get_payment` через MCP) объявление публикуется и закрепляется в **MAX-канале** на оплаченный срок.
+
+### 2. Необходимые параметры в `config.php` (на базе `config.sample.php`)
+```php
+// === ЮKassa MCP и платные закрепы ===
+const YOOKASSA_MCP_URL      = 'https://mcp.yookassa.ru';
+const YOOKASSA_MCP_TOKEN    = 'YOUR_YOOKASSA_MCP_TOKEN'; // OAuth-токен MCP ЮKassa
+const PIN_SLOT_ENABLED      = true;                      // Включение платных закрепов
+const PIN_PAYMENT_TRANSPORT = 'mcp';                     // Транспорт создания счёта: 'mcp' (по умолчанию)
+
+// === Модели OpenRouter ===
+const OPENROUTER_MODEL      = 'google/gemini-2.5-flash-lite'; // Обычная модерация
+const OPENROUTER_PIN_MODEL  = 'google/gemini-3.5-flash-lite'; // Vision + Tool Calling для закрепов
+
+// === Режим оплаты ЮKassa ===
+const YOOKASSA_TEST_MODE    = true;  // true для тестового магазина ЮKassa (оплата тестовой картой)
+const YOOKASSA_FORCE_SBP    = false; // false — не ограничивать способы оплаты только СБП
+```
+
+### 3. Накат миграции БД
+Для существующей базы данных `max_bd_baraholka` выполните миграцию платных закрепов и MCP:
+```bash
+php scripts/migrate_21.php
+```
+
+### 4. Диагностика и эксплуатация ЮKassa MCP
+* `php scripts/test_mcp_debug.php` — сквозная проверка подключения к `https://mcp.yookassa.ru` и OpenRouter (`Vision + Tool Calling`).
+* `php scripts/watch_mcp.php` — live-монитор трейсов `logs/mcp_demo_trace.jsonl` в консоли в реальном времени.
+* `php scripts/cron_check_mcp_payments.php` — фоновая проверка оплаты MCP-платежей.
+  > **Важно:** для платежей, созданных через MCP, ЮKassa не отправляет стандартный webhook магазина, поэтому используется опрос через cron раз в минуту (`* * * * *`) или режим `--watch` (опрос каждые 5 секунд) для живой демонстрации.
+* `php scripts/cron_unpin_expired.php` — автоматическое снятие истёкших закрепов в канале.
+* **Админ-команды в MAX:**
+  * `/mcp_refresh` — принудительный живой запрос `tools/list` к `https://mcp.yookassa.ru` и обновление кэша.
+  * `/mcp_trace` (или `/mcp_trace <adId>`) — вывод полной хронологии шагов MCP и LLM.
+  * `/unpin` — мгновенное снятие текущего закрепа и сброс слота в БД.
+
+---
+
 ## Проверка и демо-режим трассировки (`McpDemoTracer`)
 
 При `MCP_DEMO_TRACE_TO_ADMIN = true` каждое оформление закрепа и проверка оплаты записываются в `logs/mcp_demo_trace.jsonl` (с маскированием токенов `***MASKED***`) и отправляются администратору в виде наглядной карточки телеметрии (как при одобрении, так и при отказе ИИ с блокировкой `create_payment`).

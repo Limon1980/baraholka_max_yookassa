@@ -60,6 +60,9 @@ mysql -u root -p max_bd_baraholka < migrations/07_create_admin_conversations.sql
 # Задача 09 (реестр пользователей и массовые рассылки):
 php scripts/migrate_09.php
 # Или прямой импорт: mysql -u root -p max_bd_baraholka < migrations/09_broadcast_enhancements.sql
+
+# Задача 21 (платные закрепы и ЮKassa MCP):
+php scripts/migrate_21.php
 ```
 
 Скрипт автоматически создаст базу `max_bd_baraholka` и все необходимые таблицы (`base_baraholka`, `bufer_baraholka_bot`, `base_photo_baraholka`, `max_bot_messages`, `broadcast_log`, `list_message`, `admin_conversations`, `admin_conversation_messages`).
@@ -207,6 +210,14 @@ crontab -e
 ```
 Скрипт находит записи с `pin_status = 'active' AND pin_until <= NOW()`, вызывает метод MAX API `DELETE /chats/{chatId}/pin`, переводит статус в `expired` и отправляет автору вежливое уведомление в MAX.
 
+### 9.3. Проверка оплаты MCP-платежей (каждую минуту)
+Для платежей, созданных через ЮKassa MCP, стандартный webhook магазина не отправляется. Чтобы статус оплаты подтягивался автоматически без ручного нажатия кнопки, добавьте в `crontab` запуск `scripts/cron_check_mcp_payments.php`:
+
+```bash
+* * * * * /usr/bin/php /var/www/html/yookassa-mcp-classifieds-agent/scripts/cron_check_mcp_payments.php >> /var/www/html/yookassa-mcp-classifieds-agent/logs/pins.log 2>&1
+```
+*(Для живой демонстрации на сцене используйте режим `--watch`, который опрашивает `get_payment` каждые 5 секунд.)*
+
 ## 10. Эксплуатация массовых рассылок (Broadcast)
 
 ### 10.1. Жизненный цикл рассылки через чат
@@ -258,9 +269,10 @@ const OPENROUTER_RETRY_DELAY_MS = 1500;  // Пауза перед повторо
 const AI_MODERATION_ENABLED     = false; // true: блокировка нарушений и автозапрос оплаты
 const AI_ADVISORY_MODE          = true;  // true: подсказки вердикта ИИ в карточке админа
 
-// === Эквайринг ЮKassa (СБП / Банковские карты) ===
+// === Эквайринг ЮKassa (Банковские карты / СБП / ЮMoney) ===
 const YOOKASSA_ENABLED        = true;  // true: включен прием платежей (включая ручные счета админа)
-const YOOKASSA_TEST_MODE      = false; // true: тестовый магазин, false: боевой (СБП)
+const YOOKASSA_TEST_MODE      = true;  // true: тестовый магазин (оплата тестовой картой), false: боевой магазин
+const YOOKASSA_FORCE_SBP      = false; // true: ограничивать оплату только СБП (только при YOOKASSA_TEST_MODE = false); false: все доступные методы
 const YOOKASSA_AUTO_QUEUE     = false; // true: авто-очередь после оплаты, false: карточка админу на ручной постинг
 const YOOKASSA_SHOP_ID        = 'YOUR_SHOP_ID';
 const YOOKASSA_SECRET_KEY     = 'YOUR_YOOKASSA_SECRET_KEY';
@@ -327,10 +339,16 @@ php tests/test_rules_admin_link.php
 # 7. Тесты индикатора активности автора в карточке модератора (Task 20):
 php tests/test_user_ad_stats.php
 
-# 8. Тесты ЮKassa MCP, закрепов и строгой оплаты через СБП (Task 21):
-php tests/test_yookassa_mcp.php          # валидация MCP JSON-RPC клиента и кэширования tools
-php tests/test_pinned_post_service.php   # проверка доступности слотов, тарифов и автоснятия
-php scripts/test_mcp_debug.php           # сквозной тест Gemini 3.5 Flash Lite Vision + Tool Calling + СБП URL
+# 8. Тесты и диагностика ЮKassa MCP, закрепов и трейсинга (Task 21–24):
+php scripts/test_mcp_debug.php                  # сквозная проверка подключения к MCP и OpenRouter (Vision + Tool Calling)
+php scripts/watch_mcp.php                       # live-монитор трейсов logs/mcp_demo_trace.jsonl в консоли
+php scripts/cron_check_mcp_payments.php --watch # фоновый авто-опрос MCP-платежей (каждые 5 сек)
+php tests/test_yookassa_mcp.php                 # валидация MCP JSON-RPC клиента и кэширования tools
+php tests/test_pinned_post_service.php          # проверка доступности слотов, тарифов и автоснятия
+php tests/test_mcp_demo_tracer.php              # проверка McpDemoTracer и маскирования секретов
+php tests/test_pin_loading_flow.php             # проверка UX Loading State при выборе тарифа
+php tests/test_pin_payment_check.php            # проверка ручного и fallback-опроса статуса оплаты
+php tests/test_mcp_demo_polish.php              # проверка полировки демо-режима и команды /unpin
 ```
 
 ### 11.4. Логирование и аудит

@@ -278,11 +278,9 @@
   - Клиент [`classes/YooKassaMcpClient.php`](../classes/YooKassaMcpClient.php) с локальным кэшированием схемы `tools/list` на 24 часа (`cache/yookassa_mcp_tools.json`).
   - Оптимизация контекста: фильтрация инструментов модели строго до `['create_payment']`.
   - Автономный вызов инструмента `create_payment` ИИ-моделью с передачей точной суммы тарифа и описания.
-- [x] **Строгий платежный шлюз СБП (`/contract/sbp`):**
-  - Создание платежа со строгим параметром `payment_method_data: {"type": "sbp"}` через шлюз [`classes/YooKassaClient.php`](../classes/YooKassaClient.php).
-  - Генерация нативного URL вида `https://yoomoney.ru/checkout/payments/v2/contract/sbp?orderId=...`.
-  - На смартфонах мгновенно открывается шторка со списком банков для оплаты в 1 клик, на десктопе — прямой QR-код СБП.
-  - Минимальная комиссия для мерчанта (0.4%–0.7%) без переплат за эквайринг банковских карт.
+- [x] **Гибкий платёжный шлюз (Тестовый магазин / СБП / Карты):**
+  - По умолчанию `YOOKASSA_TEST_MODE = true`, `YOOKASSA_FORCE_SBP = false`: счёт создаётся без жёсткого ограничения на СБП, чтобы на тестовом стенде работала оплата тестовой банковской картой, а в боевом — все методы ЮKassa.
+  - Опционально при `YOOKASSA_TEST_MODE = false` и `YOOKASSA_FORCE_SBP = true` включается строгий шлюз СБП (`payment_method_data: {"type": "sbp"}`) с минимальной комиссией (0.4%–0.7%).
 - [x] **Управление слотом закрепа и защита от Race Condition:**
   - В канале MAX может быть закреплен только 1 пост.
   - Метод `Db::isPinSlotAvailable()` учитывает активные посты (`pin_status = 'active' AND pin_until > NOW()`), оплаченные посты в ожидании публикации (`pin_status = 'paid'`) и 15-минутную бронь выставленного счета (`pin_status = 'pending_payment' AND pin_reserved_at >= NOW() - 15 min`).
@@ -313,9 +311,10 @@
 - [x] **Интерактивные админ-команды трассировки:**
   - Команда `/mcp_trace [adId]` — вывод полной цепочки взаимодействий JSON-RPC по указанному или последнему объявлению.
   - Команда `/mcp_refresh` — принудительный живой опрос `tools/list` к `https://mcp.yookassa.ru` с замером времени ответа и детальным списком всех инструментов.
-- [x] **Руководство и сценарий защиты для хакатона:**
+- [x] **Руководство, утилиты демо-режима и тесты:**
   - Пошаговое руководство [`docs/hackathon_demo_guide.md`](hackathon_demo_guide.md) для спикера на 2.5–3 минуты выступления (схема Split-Screen, хронометраж, чеклист и FAQ для жюри).
-  - Автономный тест [`tests/test_mcp_demo_tracer.php`](../tests/test_mcp_demo_tracer.php).
+  - Консольный live-монитор [`scripts/watch_mcp.php`](../scripts/watch_mcp.php), фоновый авто-опрос оплаты [`scripts/cron_check_mcp_payments.php`](../scripts/cron_check_mcp_payments.php) (в т.ч. режим `--watch`) и команда сброса слота `/unpin`.
+  - Автономные тесты [`tests/test_mcp_demo_tracer.php`](../tests/test_mcp_demo_tracer.php) и [`tests/test_mcp_demo_polish.php`](../tests/test_mcp_demo_polish.php).
 
 ### ✅ Задача 23 (UX Loading State и скрытие кнопок при выборе тарифа закрепа) — Выполнена
 - [x] **Немедленное скрытие кнопок и отображение Loading State:**
@@ -342,14 +341,3 @@
   - Проверка принадлежности объявления автору или администратору.
 - [x] **Автономный тест:**
   - Разработка [`tests/test_pin_payment_check.php`](../tests/test_pin_payment_check.php) с валидацией эмуляции шлюзов и синтаксиса `php -l` (100% PASS).
-
-
-
-
-
-
-
-
-
-
-
