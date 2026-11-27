@@ -159,9 +159,31 @@ function getMaxAdminModerationKeyboard(int $adId): array {
 /**
  * Интерактивная карточка модератора: статус "На модерации"
  */
-function getMaxAdminCardKeyboard(int $adId, string|int $userId = '', bool $hasAiError = false, int $payStatus = 0): array {
+function getMaxAdminCardKeyboard(int $adId, string|int $userId = '', bool $hasAiError = false, int $payStatus = 0, string $pinStatus = 'none'): array {
     $replyPayload = !empty($userId) ? "cmd_reply_user_{$userId}" : "cmd_reply_ad_{$adId}";
     $price = defined('AD_COMMERCIAL_PRICE') ? (int)AD_COMMERCIAL_PRICE : 50;
+
+    // Специальная карточка для оплаченного закрепа объявления
+    if ($pinStatus === 'paid') {
+        $buttons = [
+            [
+                maxButtonCallback('📌 Опубликовать и закрепить', "cmd_pin_publish_{$adId}"),
+            ],
+            [
+                maxButtonCallback('💬 Написать автору', $replyPayload),
+                maxButtonCallback('🗑 Удалить', "cmd_delete_{$adId}"),
+            ],
+            [
+                maxButtonCallback('✏️ Редактировать', "cmd_edit_{$adId}"),
+            ],
+        ];
+        if ($hasAiError) {
+            $buttons[] = [
+                maxButtonCallback('🔄 Повторить проверку ИИ', "cmd_ai_retry_{$adId}"),
+            ];
+        }
+        return $buttons;
+    }
 
     if ($payStatus !== 1) {
         $buttons = [
@@ -359,6 +381,77 @@ function getMaxCommentModerationKeyboard(string $chatId, ?string $userNick, stri
     }
 
     return $rows;
+}
+
+/**
+ * Клавиатура выбора тарифа платного закрепления в канале
+ *
+ * @param int $adId ID объявления
+ * @param array $tariffs Сетка тарифов (часы => ['hours' => N, 'price' => M, 'label' => '...'])
+ * @return array
+ */
+function getMaxPinChoiceKeyboard(int $adId, array $tariffs): array {
+    $buttons = [
+        [
+            maxButtonCallback('🆓 Опубликовать бесплатно (в ленту)', "pin_select_free_{$adId}"),
+        ],
+    ];
+
+    foreach ($tariffs as $hours => $t) {
+        $priceFormatted = number_format($t['price'], 0, '.', ' ');
+        $buttons[] = [
+            maxButtonCallback("📌 Закрепить на {$t['label']} ({$priceFormatted} ₽)", "pin_select_{$adId}_{$hours}"),
+        ];
+    }
+
+    return $buttons;
+}
+
+/**
+ * Клавиатура оплаты закрепления объявления через ЮKassa
+ *
+ * @param string $payUrl Ссылка на страницу оплаты ЮKassa
+ * @param int $adId ID объявления
+ * @param float|null $price Сумма к оплате (для красивой надписи на кнопке)
+ * @return array
+ */
+function getMaxPinPaymentKeyboard(string $payUrl, int $adId, ?float $price = null): array {
+    $isForceSbp = (!defined('YOOKASSA_TEST_MODE') || YOOKASSA_TEST_MODE !== true)
+        && defined('YOOKASSA_FORCE_SBP') && YOOKASSA_FORCE_SBP === true;
+    $methodSuffix = $isForceSbp ? ' (СБП)' : '';
+
+    $btnTitle = $price !== null && $price > 0
+        ? "💳 Оплатить " . number_format($price, 0, '.', ' ') . " ₽{$methodSuffix}"
+        : "💳 Оплатить закреп{$methodSuffix}";
+
+    return [
+        [
+            maxButtonLink($btnTitle, $payUrl),
+        ],
+        [
+            maxButtonCallback('🔄 Я оплатил (проверить)', "check_pin_pay_{$adId}"),
+        ],
+        [
+            maxButtonCallback('❌ Отказаться от закрепа', "cancel_pin_{$adId}"),
+        ],
+    ];
+}
+
+/**
+ * Клавиатура админа для закрепленного сообщения
+ */
+function getMaxAdminPinnedCardKeyboard(?string $channelName = null): array {
+    if (empty($channelName)) {
+        $channelName = defined('MAX_CHANNEL_NAME') ? ltrim(MAX_CHANNEL_NAME, '@') : '';
+    }
+    if (!empty($channelName)) {
+        return [
+            [
+                maxButtonLink('📌 Посмотреть закреп в канале', "https://max.ru/{$channelName}"),
+            ],
+        ];
+    }
+    return [];
 }
 
 

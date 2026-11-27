@@ -19,6 +19,8 @@ if (!defined('MAX_API_URL')) {
 require_once __DIR__ . '/classes/Db.php';
 require_once __DIR__ . '/classes/MaxApiClient.php';
 require_once __DIR__ . '/classes/YooKassaClient.php';
+require_once __DIR__ . '/classes/YooKassaMcpClient.php';
+require_once __DIR__ . '/classes/PinnedPostService.php';
 require_once __DIR__ . '/func.lib.php';
 require_once __DIR__ . '/keyboard.php';
 
@@ -79,9 +81,9 @@ $chatId    = (string)($metadata['chat_id'] ?? '');
 
 $db = Db::getInstance();
 
-// Если metadata не передана, пытаемся найти объявление по yookassa_payment_id в БД
+// Если metadata не передана, пытаемся найти объявление по yookassa_payment_id или mcp_payment_id в БД
 if ($adId <= 0 && !empty($paymentId)) {
-    $foundAd = $db->getAdByYookassaPaymentId($paymentId);
+    $foundAd = $db->getAdByYookassaPaymentId($paymentId) ?: $db->getAdByMcpPaymentId($paymentId);
     if ($foundAd) {
         $adId   = (int)$foundAd['id'];
         $chatId = (string)$foundAd['chat_id'];
@@ -106,10 +108,26 @@ if (empty($paymentId) || $adId <= 0) {
 }
 
 $adInfo = $db->getAdInfo($adId);
+$isPinPayment = false;
+if ($adInfo && (($adInfo['pin_status'] ?? '') === 'pending_payment' || ($adInfo['pay_type'] ?? '') === 'pin_pending' || !empty($adInfo['mcp_payment_id']))) {
+    $isPinPayment = true;
+}
 
 // 5. Обязательная прямая верификация через API ЮKassa для защиты от подделки запросов
-$yooClient = new YooKassaClient();
-$verified = $yooClient->verifyPayment($paymentId);
+$verified = null;
+if ($isPinPayment) {
+    // Для MCP-платежей пробуем верификацию через MCP tools/call get_payment
+    $mcpClient = new YooKassaMcpClient();
+    $mcpPayment = $mcpClient->getPayment($paymentId);
+    if (!empty($mcpPayment) && ($mcpPayment['status'] ?? '') === 'succeeded') {
+        $verified = $mcpPayment;
+    }
+}
+
+if ($verified === null) {
+    $yooClient = new YooKassaClient();
+    $verified = $yooClient->verifyPayment($paymentId);
+}
 
 if (!$verified || ($verified['status'] ?? '') !== 'succeeded') {
     logYookassaWebhook('verification_failed', [
@@ -121,7 +139,78 @@ if (!$verified || ($verified['status'] ?? '') !== 'succeeded') {
     exit;
 }
 
-// 6. Обработка успешной оплаты коммерческого объявления
+// 6. Разделение бизнес-логики: Платный закреп vs Обычное коммерческое объявление
+if ($isPinPayment) {
+    // 6.1. Успешная оплата платного закрепа
+    $db->setPinPaid($adId);
+    $db->setAdModeration($adId, 1, 0); // Одобрено для публикации администратором
+
+    logYookassaWebhook('pin_payment_success', [
+        'ad_id'      => $adId,
+        'payment_id' => $paymentId,
+    ]);
+
+    $maxClient = new MaxApiClient();
+
+    // Уведомление автору объявления
+    if (!empty($chatId)) {
+        $hours = (int)($adInfo['pin_duration_hours'] ?? 6);
+        $userMsg = "✅ <b>Оплата за закреп объявления #{$adId} успешно получена!</b>\n\n"
+                 . "Выбранный тариф: <b>Закреп на {$hours} часов</b> в топе канала.\n"
+                 . "Объявление передано администратору для публикации в топе канала.";
+        $keyboard = function_exists('getMaxStartKeyboard') ? getMaxStartKeyboard() : null;
+        $maxClient->sendMessage($chatId, $userMsg, $keyboard);
+    }
+
+    // Уведомление администратору с кнопкой «Опубликовать и закрепить»
+    $adminUserId = defined('MAX_ADMIN_USER_ID') ? (string)MAX_ADMIN_USER_ID : '';
+    if (!empty($adminUserId) && $adminUserId !== '0') {
+        $hours = (int)($adInfo['pin_duration_hours'] ?? 6);
+        $price = $adInfo['pin_price'] ?? (defined('PIN_TARIFF_6H_PRICE') ? PIN_TARIFF_6H_PRICE : 100);
+        $priceFmt = number_format((float)$price, 0, '.', ' ');
+
+        // 1. Информационное уведомление администратору
+        $adminMsg = "💰 <b>Получена оплата за закреп объявления #{$adId}!</b>\n\n"
+                  . "• Тариф: {$hours} часов ({$priceFmt} ₽, ЮKassa MCP)\n"
+                  . "• ID платежа: <code>{$paymentId}</code>\n"
+                  . "• Автор: /reply_{$chatId}\n"
+                  . "• Статус: Ожидает закрепления в топе";
+        $maxClient->sendMessage($adminUserId, $adminMsg);
+
+        // 2. Интерактивная карточка администратора с кнопкой cmd_pin_publish_{adId}
+        $photos = $db->getAdPhotos($adId);
+        $updatedAdInfo = $db->getAdInfo($adId) ?: $adInfo;
+        $adminText = formatAdminCardPost($updatedAdInfo, count($photos), 'moderation', null, null);
+        $adminAttachments = [];
+        foreach ($photos as $p) {
+            $adminAttachments[] = [
+                'type'    => 'image',
+                'payload' => [
+                    'token' => $p['photo_id'],
+                ],
+            ];
+        }
+        $hasAiError = (($updatedAdInfo['ai_verdict'] ?? '') === 'error');
+        $adminKeyboard = getMaxAdminCardKeyboard($adId, $chatId, $hasAiError, 1, 'paid');
+
+        $adminMid = $db->getAdminCardMessageId($adId);
+        if (!empty($adminMid)) {
+            $maxClient->editMessage($adminMid, $adminText, $adminKeyboard, $adminAttachments);
+        } else {
+            $res = $maxClient->sendMessage($adminUserId, $adminText, $adminKeyboard, $adminAttachments);
+            if (!empty($res['data']['message']['body']['mid'])) {
+                $mid = $res['data']['message']['body']['mid'];
+                $db->saveAdminCardMessageId($adId, $mid);
+            }
+        }
+    }
+
+    http_response_code(200);
+    echo "OK";
+    exit;
+}
+
+// 6.2. Стандартная обработка коммерческого объявления
 $db->setAdPaymentStatus($adId, 1, 'commercial_paid');
 
 $autoQueue = !defined('YOOKASSA_AUTO_QUEUE') || YOOKASSA_AUTO_QUEUE;

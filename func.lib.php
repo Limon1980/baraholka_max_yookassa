@@ -329,6 +329,12 @@ function formatAdminCardPost(
             $statusLine = "⏱ <b>В очереди:</b> {$actionDate}";
             break;
 
+        case 'pinned':
+            $pinUntil = $adInfo['pin_until'] ?? $actionDate;
+            $headerTitle = "📌 <b>ОПУБЛИКОВАНО И ЗАКРЕПЛЕНО В ТОПЕ КАНАЛА (#{$adId})</b> 🌟 до {$pinUntil}";
+            $statusLine = "📌 <b>Закреплен в топе:</b> до {$pinUntil}";
+            break;
+
         case 'published':
         case 'approved':
             $publishedAt = $adInfo['published_at'] ?? $actionDate;
@@ -374,9 +380,18 @@ function formatAdminCardPost(
     // Блок статуса оплаты
     $payStatus = (int)($adInfo['pay_status'] ?? 0);
     $payType   = $adInfo['pay_type'] ?? '';
+    $pinStatus = $adInfo['pin_status'] ?? 'none';
+    $pinHours  = (int)($adInfo['pin_duration_hours'] ?? 0);
+    $pinPrice  = (float)($adInfo['pin_price'] ?? 0);
     $priceVal  = defined('AD_COMMERCIAL_PRICE') ? (int)AD_COMMERCIAL_PRICE : 50;
 
-    if ($payStatus === 1) {
+    if ($pinStatus === 'paid' || $pinStatus === 'active') {
+        $priceFmt = number_format($pinPrice, 0, '.', ' ');
+        $card .= "💰 <b>Оплата:</b> 📌 <b>ОПЛАЧЕН ЗАКРЕП ({$pinHours} ч / {$priceFmt} ₽)</b>\n";
+    } elseif ($pinStatus === 'pending_payment') {
+        $priceFmt = number_format($pinPrice, 0, '.', ' ');
+        $card .= "💰 <b>Оплата:</b> ⏳ <b>Ожидается оплата закрепа ({$pinHours} ч / {$priceFmt} ₽)</b>\n";
+    } elseif ($payStatus === 1) {
         $card .= "💰 <b>Оплата:</b> ✅ Оплачено ({$priceVal} ₽, СБП/ЮKassa)\n";
     } elseif ($payType === 'commercial_cancelled' || $payType === 'cancelled' || $status === 'cancelled') {
         $card .= "💰 <b>Оплата:</b> ❌ Пользователь отменил объявление\n";
