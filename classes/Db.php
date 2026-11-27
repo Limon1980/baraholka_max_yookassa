@@ -1068,6 +1068,82 @@ class Db {
     }
 
     /**
+     * Получение объявлений с ожидающей оплатой MCP-закрепа (бронь не старше 15 минут)
+     *
+     * @param int $limit Максимальное количество записей за один проход
+     * @return array
+     */
+    public function getPendingMcpPinAds(int $limit = 10): array {
+        $limit = max(1, $limit);
+        $sql = "SELECT * FROM base_baraholka
+                WHERE pin_status = 'pending_payment'
+                  AND mcp_payment_id IS NOT NULL
+                  AND mcp_payment_id != ''
+                  AND pin_reserved_at >= DATE_SUB(NOW(), INTERVAL 15 MINUTE)
+                ORDER BY id ASC
+                LIMIT {$limit}";
+        return $this->query($sql);
+    }
+
+    /**
+     * Сброс всех активных, оплаченных и ожидающих оплаты закрепов (для админ-команды /unpin)
+     *
+     * @return array{reset_count: int, expired_count: int, cancelled_count: int, pinned_message_ids: array<int, string>}
+     */
+    public function resetAllActiveAndPendingPins(): array {
+        $sql = "SELECT id, pin_status, pinned_message_id
+                FROM base_baraholka
+                WHERE pin_status IN ('active', 'paid', 'pending_payment')";
+        $rows = $this->query($sql);
+
+        if (empty($rows)) {
+            return [
+                'reset_count'        => 0,
+                'expired_count'      => 0,
+                'cancelled_count'    => 0,
+                'pinned_message_ids' => [],
+            ];
+        }
+
+        $expiredCount = 0;
+        $cancelledCount = 0;
+        $pinnedMessageIds = [];
+
+        foreach ($rows as $row) {
+            $status = (string)($row['pin_status'] ?? '');
+            if ($status === 'active' || $status === 'paid') {
+                $expiredCount++;
+            } elseif ($status === 'pending_payment') {
+                $cancelledCount++;
+            }
+
+            $mid = trim((string)($row['pinned_message_id'] ?? ''));
+            if ($mid !== '' && !in_array($mid, $pinnedMessageIds, true)) {
+                $pinnedMessageIds[] = $mid;
+            }
+        }
+
+        if ($expiredCount > 0) {
+            $this->execute(
+                "UPDATE base_baraholka SET pin_status = 'expired' WHERE pin_status IN ('active', 'paid')"
+            );
+        }
+
+        if ($cancelledCount > 0) {
+            $this->execute(
+                "UPDATE base_baraholka SET pin_status = 'cancelled', pay_type = 'free' WHERE pin_status = 'pending_payment'"
+            );
+        }
+
+        return [
+            'reset_count'        => count($rows),
+            'expired_count'      => $expiredCount,
+            'cancelled_count'    => $cancelledCount,
+            'pinned_message_ids' => $pinnedMessageIds,
+        ];
+    }
+
+    /**
      * Логирование ошибок БД
      */
     private function logError(string $message): void {

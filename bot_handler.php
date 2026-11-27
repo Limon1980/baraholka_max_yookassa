@@ -3041,6 +3041,17 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
                 $maxClient->sendMessage((string)$userId, $msg, getMaxStartKeyboard());
                 return;
             }
+
+            // /unpin или /pin_reset — Мгновенное снятие текущего закрепа и сброс слота (для демо)
+            if (preg_match('/^\/(?:unpin|pin_reset)$/i', trim($text))) {
+                $pinService = new PinnedPostService();
+                $resetStats = $pinService->resetPinSlot($maxClient, $db);
+                $resetCount = (int)($resetStats['reset_count'] ?? 0);
+
+                $msg = "✅ <b>Слот закрепа освобождён</b> (сброшено записей: <b>{$resetCount}</b>). Можно запускать новую демонстрацию!";
+                $maxClient->sendMessage((string)$userId, $msg, getMaxStartKeyboard());
+                return;
+            }
         }
 
         // --- Диагностическая команда: /debug или /status ---

@@ -85,6 +85,9 @@ php set_webhook.php set
 
 # Автоматическое снятие просроченных закрепов в канале (каждые 5 минут)
 */5 * * * * /usr/bin/php /var/www/html/yookassa-mcp-classifieds-agent/scripts/cron_unpin_expired.php >> /var/www/html/yookassa-mcp-classifieds-agent/logs/pins.log 2>&1
+
+# Автопроверка ожидающих MCP-платежей (каждую минуту или с --watch раз в 5 сек. на демо)
+* * * * * /usr/bin/php /var/www/html/yookassa-mcp-classifieds-agent/scripts/cron_check_mcp_payments.php >> /var/www/html/yookassa-mcp-classifieds-agent/logs/pins.log 2>&1
 ```
 
 ### 5. Адаптация под другой мессенджер (Telegram / VK)
@@ -96,13 +99,16 @@ php set_webhook.php set
 
 При `MCP_DEMO_TRACE_TO_ADMIN = true` каждое оформление закрепа и проверка оплаты записываются в `logs/mcp_demo_trace.jsonl` (с маскированием токенов `***MASKED***`) и отправляются администратору в виде наглядной карточки телеметрии (как при одобрении, так и при отказе ИИ с блокировкой `create_payment`).
 
-* **Консольная диагностика MCP и Vision LLM:**
+* **Консольная диагностика и Live-монитор MCP:**
   ```bash
   php scripts/test_mcp_debug.php
+  php scripts/watch_mcp.php
+  php scripts/cron_check_mcp_payments.php --watch
   ```
 * **Команды администратора в чате бота:**
   * `/mcp_refresh` — принудительный живой запрос `tools/list` к `https://mcp.yookassa.ru`, замер времени ответа и обновление кэша `cache/yookassa_mcp_tools.json`.
   * `/mcp_trace` (или `/mcp_trace 2841`) — полная хронология шагов `mcp_tools_discovery` → `llm_agent_decision` → `mcp_rpc_request` → `mcp_rpc_response` → `mcp_payment_verify`.
+  * `/unpin` (или `/pin_reset`) — мгновенное снятие текущего закрепа в канале и сброс слота в БД для перезапуска демо.
 * **Автономные юнит-тесты (работают без `config.php` и без локальной БД):**
   ```bash
   php tests/test_yookassa_mcp.php
