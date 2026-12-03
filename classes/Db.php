@@ -304,7 +304,7 @@ class Db {
     }
 
     /**
-     * Подсчет количества объявлений пользователя за текущие сутки (лимит 2 в день)
+     * Подсчет количества объявлений пользователя за текущие сутки (для проверки AD_DAILY_LIMIT)
      */
     public function countTodayAds(string|int $chat_id): int {
         $sql = "SELECT COUNT(*) as ad_count FROM base_baraholka 

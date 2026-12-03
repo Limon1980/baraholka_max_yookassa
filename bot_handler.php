@@ -1341,6 +1341,27 @@ function processFreeAdSubmission(
 }
 
 /**
+ * Проверяет, исчерпан ли суточный лимит объявлений пользователя.
+ * При превышении отправляет уведомление и возвращает true.
+ */
+function isAdDailyLimitExceeded(string|int $userId, MaxApiClient $maxClient, Db $db): bool
+{
+    $dailyLimit = getAdDailyLimit();
+    if ($dailyLimit <= 0) {
+        return false;
+    }
+
+    $todayAds = $db->countTodayAds($userId);
+    if ($todayAds >= $dailyLimit) {
+        $limitMsg = "⚠️ <b>Лимит исчерпан:</b> вы уже отправили {$dailyLimit} объявлений сегодня.\nЛимит сбрасывается ежедневно в 00:00.\nДля возврата в меню нажмите /start.";
+        $maxClient->sendMessage((string)$userId, $limitMsg, getMaxStartKeyboard());
+        return true;
+    }
+
+    return false;
+}
+
+/**
  * Основная функция обработки события от MAX API
  *
  * @param array $update Данные события (из JSON вебхука или updates)
@@ -1517,10 +1538,7 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
 
         // --- Главное меню: Подать объявление ---
         if ($payload === 'btn_new_ad') {
-            $todayAds = $db->countTodayAds($userId);
-            if ($todayAds >= 2) {
-                $limitMsg = "⚠️ <b>Лимит исчерпан:</b> вы уже отправили 2 объявления сегодня.\nЛимит сбрасывается ежедневно в 00:00.\nДля возврата в меню нажмите /start.";
-                $maxClient->sendMessage((string)$userId, $limitMsg, getMaxStartKeyboard());
+            if (isAdDailyLimitExceeded($userId, $maxClient, $db)) {
                 return;
             }
 
@@ -3060,6 +3078,10 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
             $dbName = defined('DB_NAME') ? DB_NAME : 'не задано';
             $dbHost = defined('DB_HOST') ? DB_HOST : 'localhost';
             $todayCount = $db->countTodayAds($userId);
+            $dailyLimit = getAdDailyLimit();
+            $limitStatsLine = $dailyLimit > 0
+                ? "📊 <b>Подано объявлений сегодня:</b> {$todayCount} из {$dailyLimit}\n\n"
+                : "📊 <b>Подано объявлений сегодня:</b> {$todayCount} (без лимита)\n\n";
             $channelId = defined('MAX_CHANNEL_CHAT_ID') ? MAX_CHANNEL_CHAT_ID : 'не задан';
             $adminId = defined('MAX_ADMIN_USER_ID') ? MAX_ADMIN_USER_ID : 'не задан';
 
@@ -3075,7 +3097,7 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
                 . "📢 <b>Channel ID в config:</b> <code>{$channelId}</code>\n"
                 . "⚙️ <b>Текущее FSM-состояние:</b> <code>" . ($userCommand ?: 'нет (главное меню)') . "</code>\n"
                 . "📝 <b>ID черновика в БД:</b> <code>" . ($draftId ?: 'нет') . "</code>\n"
-                . "📊 <b>Подано объявлений сегодня:</b> {$todayCount} из 2\n\n"
+                . $limitStatsLine
                 . "💡 <i>Для начала подачи объявления нажмите кнопку ниже или отправьте фразу «Подать объявление».</i>";
 
             $maxClient->sendMessage((string)$userId, $debugMsg, getMaxStartKeyboard());
@@ -3102,10 +3124,7 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
             $text === '/new' ||
             $text === '/add'
         ) {
-            $todayAds = $db->countTodayAds($userId);
-            if ($todayAds >= 2) {
-                $limitMsg = "⚠️ <b>Лимит исчерпан:</b> вы уже отправили 2 объявления сегодня.\nЛимит сбрасывается ежедневно в 00:00.\nДля возврата в меню нажмите /start.";
-                $maxClient->sendMessage((string)$userId, $limitMsg, getMaxStartKeyboard());
+            if (isAdDailyLimitExceeded($userId, $maxClient, $db)) {
                 return;
             }
 
@@ -3187,10 +3206,11 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
         if ($text === '/start' || str_starts_with($text, '/start')) {
             $db->clearUserCommand($userId);
 
-            $todayAds = $db->countTodayAds($userId);
-            if ($todayAds >= 2) {
+            $dailyLimit = getAdDailyLimit();
+            $todayAds = $dailyLimit > 0 ? $db->countTodayAds($userId) : 0;
+            if ($dailyLimit > 0 && $todayAds >= $dailyLimit) {
                 $welcomeText = "👋 Здравствуйте, <b>" . htmlspecialchars($userName) . "</b>!\n\n"
-                    . "⚠️ <b>Вы уже отправили 2 объявления сегодня.</b>\n"
+                    . "⚠️ <b>Вы уже отправили {$dailyLimit} объявлений сегодня.</b>\n"
                     . "Суточный лимит сбросится в 00:00.\n\n"
                     . "Вы можете ознакомиться с правилами барахолки или просмотреть ваши объявления:";
             } else {

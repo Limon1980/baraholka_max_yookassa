@@ -62,6 +62,7 @@ const YOOKASSA_TEST_SHOP_ID   = 'YOUR_TEST_SHOP_ID';
 const YOOKASSA_TEST_SECRET_KEY= 'YOUR_YOOKASSA_TEST_SECRET_KEY';
 const YOOKASSA_WEBHOOK_URL    = 'https://your-domain.example/yookassa_webhook.php';
 const AD_COMMERCIAL_PRICE     = 50.00; // Стоимость публикации коммерческого объявления: 50 рублей
+const AD_DAILY_LIMIT          = 2;     // Суточный лимит объявлений на пользователя (0 или меньше — без ограничений)
 const YOOKASSA_RECEIPT_EMAIL  = 'receipt@example.com';
 const YOOKASSA_RETURN_URL     = 'https://max.ru';
 
