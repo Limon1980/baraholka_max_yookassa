@@ -1,4 +1,4 @@
-﻿# 📚 Документация проекта: ИИ-агент доски объявлений с ЮKassa MCP
+# 📚 Документация проекта: ИИ-агент доски объявлений с ЮKassa MCP
 
 Добро пожаловать в техническую документацию проекта **ИИ-агент доски объявлений в мессенджере MAX** (`yookassa-mcp-classifieds-agent`).
 
@@ -14,7 +14,6 @@
 | [**2. Взаимодействие с MAX API (`max_api_guide.md`)**](max_api_guide.md) | Спецификация API MAX (`platform-api2.max.ru`), методы, форматы обновлений, структура inline-кнопок, токены облачных медиа, сертификаты Минцифры РФ. |
 | [**3. Развертывание и эксплуатация (`deployment.md`)**](deployment.md) | Пошаговый запуск на Ubuntu-сервере, Apache/Nginx, схема БД `schema.sql`, Git workflow, CLI-утилиты, команда диагностики `/debug`, мониторинг. |
 | [**4. Структура базы данных (`database_schema.md`)**](database_schema.md) | Схема изолированной базы данных `max_bd_baraholka`, таблицы объявлений, фото-токенов, FSM-буфера и сообщений. |
-| [**5. Руководство по демонстрации на хакатоне (`hackathon_demo_guide.md`)**](hackathon_demo_guide.md) | Пошаговый сценарий защиты ЮKassa MCP + AI Agent, Split-Screen стенд, телеметрия и FAQ. |
 
 ---
 
@@ -311,8 +310,7 @@
 - [x] **Интерактивные админ-команды трассировки:**
   - Команда `/mcp_trace [adId]` — вывод полной цепочки взаимодействий JSON-RPC по указанному или последнему объявлению.
   - Команда `/mcp_refresh` — принудительный живой опрос `tools/list` к `https://mcp.yookassa.ru` с замером времени ответа и детальным списком всех инструментов.
-- [x] **Руководство, утилиты демо-режима и тесты:**
-  - Пошаговое руководство [`docs/hackathon_demo_guide.md`](hackathon_demo_guide.md) для спикера на 2.5–3 минуты выступления (схема Split-Screen, хронометраж, чеклист и FAQ для жюри).
+- [x] **Утилиты демо-режима и тесты:**
   - Консольный live-монитор [`scripts/watch_mcp.php`](../scripts/watch_mcp.php), фоновый авто-опрос оплаты [`scripts/cron_check_mcp_payments.php`](../scripts/cron_check_mcp_payments.php) (в т.ч. режим `--watch`) и команда сброса слота `/unpin`.
   - Автономные тесты [`tests/test_mcp_demo_tracer.php`](../tests/test_mcp_demo_tracer.php) и [`tests/test_mcp_demo_polish.php`](../tests/test_mcp_demo_polish.php).
 

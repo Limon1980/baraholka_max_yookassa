@@ -167,7 +167,6 @@ php scripts/migrate_21.php
 ## Документация проекта
 
 * [Архитектура системы](docs/architecture.md)
-* [Руководство по демонстрации на хакатоне ЮKassa](docs/hackathon_demo_guide.md)
 * [Развёртывание и эксплуатация](docs/deployment.md)
 * [Схема базы данных](docs/database_schema.md)
 * [Интеграция с MAX API](docs/max_api_guide.md)
