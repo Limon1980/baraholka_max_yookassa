@@ -5,7 +5,7 @@
  * Режимы запуска:
  * 1) Однократный проход (для crontab раз в минуту):
  *    php scripts/cron_check_mcp_payments.php
- * 2) Демо-демон с коротким интервалом (для живого показа на хакатоне):
+ * 2) Демо-демон с коротким интервалом (для живого показа работы MCP):
  *    php scripts/cron_check_mcp_payments.php --watch [--interval=5]
  */
 

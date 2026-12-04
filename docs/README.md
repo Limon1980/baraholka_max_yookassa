@@ -295,7 +295,7 @@
   - Автономные тесты: [`tests/test_yookassa_mcp.php`](../tests/test_yookassa_mcp.php), [`tests/test_pinned_post_service.php`](../tests/test_pinned_post_service.php), [`scripts/test_mcp_debug.php`](../scripts/test_mcp_debug.php) (100% PASS).
   - **Успешный сквозной тест на боевом сервере:** полный цикл от выбора тарифа и генерации ссылки СБП до закрепления и снятия.
 
-### ✅ Задача 22 (Демо-режим и прозрачный трейсинг ЮKassa MCP + AI Agent для защиты на хакатоне) — Выполнена
+### ✅ Задача 22 (Демо-режим и прозрачный трейсинг ЮKassa MCP + AI Agent) — Выполнена
 - [x] **Структурированный JSON-логгер MCP и Агента (`logs/mcp_demo_trace.jsonl`):**
   - Класс [`classes/McpDemoTracer.php`](../classes/McpDemoTracer.php) протоколирует хронологическую цепочку шагов каждого закрепа в формате JSON Lines (JSONL).
   - Шаг 1 `mcp_tools_discovery`: источник схемы инструментов (кэш или живой JSON-RPC `tools/list`), количество инструментов и список переданных в LLM.

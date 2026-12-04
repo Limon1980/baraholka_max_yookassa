@@ -18,7 +18,7 @@ GEMINI.md
 AGENTS.md
 .gemini/
 docs/agents/
-docs/hackathon_demo_guide.md
+docs/*demo_guide*
 tasks/
 
 # Системные файлы и IDE

@@ -83,7 +83,7 @@ const PIN_SLOT_ENABLED          = true;                      // Включени
 // 'rest_sbp' — опциональный форс строгого шлюза СБП через REST API YooKassaClient
 const PIN_PAYMENT_TRANSPORT     = 'mcp';
 
-// === Режим демонстрации для хакатона ЮKassa (Трейсинг MCP и ИИ-агента) ===
+// === Демо-режим (Трейсинг ЮKassa MCP и ИИ-агента) ===
 // true  — отправка живой телеметрии MCP и LLM администратору в MAX при оформлении закрепа и проверке оплаты
 // false — стандартный боевой режим (телеметрия админу не отправляется, трейсы пишутся только в logs/mcp_demo_trace.jsonl)
 const MCP_DEMO_TRACE_TO_ADMIN   = true;
