@@ -329,6 +329,12 @@ function formatAdminCardPost(
             $statusLine = "⏱ <b>В очереди:</b> {$actionDate}";
             break;
 
+        case 'pinned':
+            $pinUntil = $adInfo['pin_until'] ?? $actionDate;
+            $headerTitle = "📌 <b>ОПУБЛИКОВАНО И ЗАКРЕПЛЕНО В ТОПЕ КАНАЛА (#{$adId})</b> 🌟 до {$pinUntil}";
+            $statusLine = "📌 <b>Закреплен в топе:</b> до {$pinUntil}";
+            break;
+
         case 'published':
         case 'approved':
             $publishedAt = $adInfo['published_at'] ?? $actionDate;
@@ -374,9 +380,18 @@ function formatAdminCardPost(
     // Блок статуса оплаты
     $payStatus = (int)($adInfo['pay_status'] ?? 0);
     $payType   = $adInfo['pay_type'] ?? '';
+    $pinStatus = $adInfo['pin_status'] ?? 'none';
+    $pinHours  = (int)($adInfo['pin_duration_hours'] ?? 0);
+    $pinPrice  = (float)($adInfo['pin_price'] ?? 0);
     $priceVal  = defined('AD_COMMERCIAL_PRICE') ? (int)AD_COMMERCIAL_PRICE : 50;
 
-    if ($payStatus === 1) {
+    if ($pinStatus === 'paid' || $pinStatus === 'active') {
+        $priceFmt = number_format($pinPrice, 0, '.', ' ');
+        $card .= "💰 <b>Оплата:</b> 📌 <b>ОПЛАЧЕН ЗАКРЕП ({$pinHours} ч / {$priceFmt} ₽)</b>\n";
+    } elseif ($pinStatus === 'pending_payment') {
+        $priceFmt = number_format($pinPrice, 0, '.', ' ');
+        $card .= "💰 <b>Оплата:</b> ⏳ <b>Ожидается оплата закрепа ({$pinHours} ч / {$priceFmt} ₽)</b>\n";
+    } elseif ($payStatus === 1) {
         $card .= "💰 <b>Оплата:</b> ✅ Оплачено ({$priceVal} ₽, СБП/ЮKassa)\n";
     } elseif ($payType === 'commercial_cancelled' || $payType === 'cancelled' || $status === 'cancelled') {
         $card .= "💰 <b>Оплата:</b> ❌ Пользователь отменил объявление\n";
@@ -454,6 +469,13 @@ function getMaxAdminDeepLink(): string {
 }
 
 /**
+ * Возвращает суточный лимит объявлений на пользователя (0 или меньше — без ограничений)
+ */
+function getAdDailyLimit(): int {
+    return defined('AD_DAILY_LIMIT') ? (int)AD_DAILY_LIMIT : 2;
+}
+
+/**
  * Канонический текст сообщения правил барахолки со ссылкой на администратора
  */
 function getRulesMessageText(string $adminLink = ''): string {
@@ -461,11 +483,16 @@ function getRulesMessageText(string $adminLink = ''): string {
         ? '<a href="' . htmlspecialchars($adminLink, ENT_QUOTES, 'UTF-8') . '">Написать админу</a>'
         : 'Написать админу';
 
+    $dailyLimit = getAdDailyLimit();
+    $limitLine = $dailyLimit > 0
+        ? "4. Лимит: не более {$dailyLimit} объявлений в сутки от одного пользователя.\n"
+        : "4. Лимит: без ограничений по количеству объявлений в сутки.\n";
+
     return "📜 <b>Правила барахолки:</b>\n\n"
         . "1. Одно объявление — один товар или группа связанных товаров.\n"
         . "2. Обязательно указывайте реальную цену и контактные данные.\n"
         . "3. Запрещена продажа товаров и услуг, запрещенных законодательством РФ.\n"
-        . "4. Лимит: не более 2 объявлений в сутки от одного пользователя.\n"
+        . $limitLine
         . "5. Все объявления проходят обязательную модерацию администратором.\n\n"
         . "💬 Связь с администрацией: " . $contactAnchor;
 }

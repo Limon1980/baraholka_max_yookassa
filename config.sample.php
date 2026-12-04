@@ -62,6 +62,7 @@ const YOOKASSA_TEST_SHOP_ID   = 'YOUR_TEST_SHOP_ID';
 const YOOKASSA_TEST_SECRET_KEY= 'YOUR_YOOKASSA_TEST_SECRET_KEY';
 const YOOKASSA_WEBHOOK_URL    = 'https://your-domain.example/yookassa_webhook.php';
 const AD_COMMERCIAL_PRICE     = 50.00; // Стоимость публикации коммерческого объявления: 50 рублей
+const AD_DAILY_LIMIT          = 2;     // Суточный лимит объявлений на пользователя (0 или меньше — без ограничений)
 const YOOKASSA_RECEIPT_EMAIL  = 'receipt@example.com';
 const YOOKASSA_RETURN_URL     = 'https://max.ru';
 
@@ -70,3 +71,27 @@ const COMMENTS_MODERATION_ENABLED      = true;  // Включение/выклю
 const MAX_COMMENTS_CHAT_ID             = '0';   // '0' или пустая строка — модерировать все ветки комментариев; либо конкретный chat_id
 const COMMENTS_MODERATION_NOTIFY_ADMIN = true;  // Отправка карточки об удалении администратору в ЛС
 const COMMENTS_MODERATION_DELETE_ADMIN = false; // true — проверять и удалять комментарии админа (режим тестирования); false — не трогать админа
+
+// === ЮKassa MCP Сервер (Model Context Protocol) ===
+const YOOKASSA_MCP_URL          = 'https://mcp.yookassa.ru';
+const YOOKASSA_MCP_TOKEN        = 'YOUR_YOOKASSA_MCP_TOKEN'; // Токен авторизации MCP ЮKassa
+const YOOKASSA_MCP_CACHE_TTL    = 86400;                     // Время жизни кэша схемы tools в секундах (24 часа)
+const PIN_SLOT_ENABLED          = true;                      // Включение функционала платных закрепов
+
+// Транспорт создания платежа за платный закреп:
+// 'mcp'      — нативное создание через ЮKassa MCP tools/call (по умолчанию)
+// 'rest_sbp' — опциональный форс строгого шлюза СБП через REST API YooKassaClient
+const PIN_PAYMENT_TRANSPORT     = 'mcp';
+
+// === Режим демонстрации для хакатона ЮKassa (Трейсинг MCP и ИИ-агента) ===
+// true  — отправка живой телеметрии MCP и LLM администратору в MAX при оформлении закрепа и проверке оплаты
+// false — стандартный боевой режим (телеметрия админу не отправляется, трейсы пишутся только в logs/mcp_demo_trace.jsonl)
+const MCP_DEMO_TRACE_TO_ADMIN   = true;
+
+// Модель OpenRouter для мультимодальной модерации и MCP tool calling платных закрепов
+const OPENROUTER_PIN_MODEL      = 'google/gemini-3.5-flash-lite';
+
+// Тарифы платного закрепления в канале
+const PIN_TARIFF_6H_PRICE       = 100.00; // Закреп на 6 часов
+const PIN_TARIFF_12H_PRICE      = 180.00; // Закреп на 12 часов
+const PIN_TARIFF_24H_PRICE      = 300.00; // Закреп на 24 часа

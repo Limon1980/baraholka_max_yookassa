@@ -16,6 +16,8 @@ if (!defined('MAX_API_URL')) {
 require_once __DIR__ . '/classes/MaxApiClient.php';
 require_once __DIR__ . '/classes/Db.php';
 require_once __DIR__ . '/classes/CommentModerator.php';
+require_once __DIR__ . '/classes/YooKassaMcpClient.php';
+require_once __DIR__ . '/classes/PinnedPostService.php';
 require_once __DIR__ . '/keyboard.php';
 require_once __DIR__ . '/func.lib.php';
 
@@ -93,6 +95,105 @@ function adminPublishAd(
         $adminUserId = defined('MAX_ADMIN_USER_ID') ? (string)MAX_ADMIN_USER_ID : '';
         if (!empty($adminUserId)) {
             $maxClient->sendMessage($adminUserId, "🚀 <b>Объявление #{$adId} опубликовано в канале!</b>");
+        }
+    }
+}
+
+/**
+ * Публикация и закрепление объявления в топе канала MAX администратором
+ */
+function adminPublishAndPinAd(
+    int $adId,
+    MaxApiClient $maxClient,
+    Db $db,
+    ?string $callbackId = null,
+    ?string $contextMid = null
+): void {
+    $adInfo = $db->getAdInfo($adId);
+    if (!$adInfo) {
+        if ($callbackId) {
+            $maxClient->sendAnswer($callbackId, "Объявление #{$adId} не найдено.");
+        }
+        return;
+    }
+
+    if ((int)$adInfo['post'] === 1 && ($adInfo['pin_status'] ?? '') === 'active') {
+        if ($callbackId) {
+            $maxClient->sendAnswer($callbackId, "Объявление #{$adId} уже опубликовано и закреплено.");
+        }
+        return;
+    }
+
+    $hours = (int)($adInfo['pin_duration_hours'] ?? 6);
+    if ($hours <= 0) {
+        $hours = 6;
+    }
+
+    $actionDate = date('Y-m-d H:i:s');
+    $photos = $db->getAdPhotos($adId);
+    $photoAttachments = [];
+    foreach ($photos as $p) {
+        $photoAttachments[] = [
+            'type'    => 'image',
+            'payload' => [
+                'token' => $p['photo_id'],
+            ],
+        ];
+    }
+
+    // 1. Публикация поста в канал MAX
+    $channelChatId = defined('MAX_CHANNEL_CHAT_ID') ? (string)MAX_CHANNEL_CHAT_ID : '';
+    $channelText = formatChannelPost($adInfo);
+    $publishedMid = null;
+
+    if (!empty($channelChatId) && $channelChatId !== '0') {
+        $postRes = $maxClient->sendToChat($channelChatId, $channelText, [], $photoAttachments);
+        if (!empty($postRes['data']['message']['body']['mid'])) {
+            $publishedMid = $postRes['data']['message']['body']['mid'];
+            $db->saveChannelMessageId($adId, $publishedMid);
+        }
+
+        // 2. Закрепление сообщения в топе канала (PUT /chats/{chatId}/pin)
+        if (!empty($publishedMid)) {
+            $pinRes = $maxClient->pinMessage($channelChatId, $publishedMid);
+            maxLog("[PIN] adId={$adId}, mid={$publishedMid}, result=" . json_encode($pinRes, JSON_UNESCAPED_UNICODE), 'pins.log');
+        }
+    } else {
+        maxLog("[WARNING] MAX_CHANNEL_CHAT_ID не настроен. Пост не отправлен в канал.", 'errors.log');
+    }
+
+    // 3. Активация закрепа в БД (pin_status = 'active', pin_until = NOW() + N часов)
+    $db->activatePin($adId, $publishedMid ?: '', $hours);
+    $db->removeFromQueue($adId);
+
+    $updatedAd = $db->getAdInfo($adId) ?: $adInfo;
+    $pinUntilStr = $updatedAd['pin_until'] ?? "+{$hours} ч";
+
+    // 4. Уведомление автору объявления
+    $authorChatId = $adInfo['chat_id'];
+    $authorSuccessMsg = "🎉 <b>Ваше объявление #{$adId} успешно опубликовано и закреплено в топе канала на {$hours} ч!</b>\n\n"
+        . "🌟 Закреп действует до: <b>{$pinUntilStr}</b>.\n"
+        . "Спасибо за использование платного закрепления!";
+    $maxClient->sendMessage((string)$authorChatId, $authorSuccessMsg, getMaxStartKeyboard());
+
+    // 5. Обновление карточки модерации администратора
+    $adminMid = $contextMid ?: $db->getAdminCardMessageId($adId);
+    $editedAdminText = formatAdminCardPost($updatedAd, count($photos), 'pinned', null, $actionDate);
+    $channelName = defined('MAX_CHANNEL_NAME') ? ltrim(MAX_CHANNEL_NAME, '@') : '';
+    $finishKb = function_exists('getMaxAdminPinnedCardKeyboard')
+        ? getMaxAdminPinnedCardKeyboard($channelName)
+        : getMaxAdminFinishedCardKeyboard($channelName);
+
+    if (!empty($adminMid)) {
+        $maxClient->editMessage($adminMid, $editedAdminText, $finishKb, $photoAttachments);
+    }
+
+    if ($callbackId) {
+        $maxClient->sendAnswer($callbackId, "Объявление #{$adId} опубликовано и закреплено на {$hours} ч!");
+    } else {
+        $adminUserId = defined('MAX_ADMIN_USER_ID') ? (string)MAX_ADMIN_USER_ID : '';
+        if (!empty($adminUserId)) {
+            $maxClient->sendMessage($adminUserId, "📌 <b>Объявление #{$adId} опубликовано и закреплено на {$hours} ч!</b>");
         }
     }
 }
@@ -1226,7 +1327,8 @@ function processFreeAdSubmission(
         }
         $hasAiError = (($adInfo['ai_verdict'] ?? '') === 'error' || ($aiAnalysis['verdict'] ?? '') === 'error');
         $payStatus = (int)($adInfo['pay_status'] ?? 0);
-        $adminKeyboard = getMaxAdminCardKeyboard($adId, $adInfo['chat_id'] ?? '', $hasAiError, $payStatus);
+        $pinStatus = $adInfo['pin_status'] ?? 'none';
+        $adminKeyboard = getMaxAdminCardKeyboard($adId, $adInfo['chat_id'] ?? '', $hasAiError, $payStatus, $pinStatus);
         $res = $maxClient->sendMessage($adminUserId, $adminText, $adminKeyboard, $adminAttachments);
 
         if (!empty($res['data']['message']['body']['mid'])) {
@@ -1236,6 +1338,27 @@ function processFreeAdSubmission(
     } else {
         maxLog("[WARNING] MAX_ADMIN_USER_ID не настроен в config.php. Модерация пропущена.", 'errors.log');
     }
+}
+
+/**
+ * Проверяет, исчерпан ли суточный лимит объявлений пользователя.
+ * При превышении отправляет уведомление и возвращает true.
+ */
+function isAdDailyLimitExceeded(string|int $userId, MaxApiClient $maxClient, Db $db): bool
+{
+    $dailyLimit = getAdDailyLimit();
+    if ($dailyLimit <= 0) {
+        return false;
+    }
+
+    $todayAds = $db->countTodayAds($userId);
+    if ($todayAds >= $dailyLimit) {
+        $limitMsg = "⚠️ <b>Лимит исчерпан:</b> вы уже отправили {$dailyLimit} объявлений сегодня.\nЛимит сбрасывается ежедневно в 00:00.\nДля возврата в меню нажмите /start.";
+        $maxClient->sendMessage((string)$userId, $limitMsg, getMaxStartKeyboard());
+        return true;
+    }
+
+    return false;
 }
 
 /**
@@ -1405,16 +1528,17 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
             && !str_starts_with($payload, 'add_photo_')
             && !str_starts_with($payload, 'check_pay_')
             && !str_starts_with($payload, 'cancel_ad_')
+            && !str_starts_with($payload, 'pin_select_')
+            && !str_starts_with($payload, 'check_pin_pay_')
+            && !str_starts_with($payload, 'cancel_pin_')
+            && !str_starts_with($payload, 'cmd_pin_publish_')
         ) {
             $maxClient->sendAnswer($callbackId);
         }
 
         // --- Главное меню: Подать объявление ---
         if ($payload === 'btn_new_ad') {
-            $todayAds = $db->countTodayAds($userId);
-            if ($todayAds >= 2) {
-                $limitMsg = "⚠️ <b>Лимит исчерпан:</b> вы уже отправили 2 объявления сегодня.\nЛимит сбрасывается ежедневно в 00:00.\nДля возврата в меню нажмите /start.";
-                $maxClient->sendMessage((string)$userId, $limitMsg, getMaxStartKeyboard());
+            if (isAdDailyLimitExceeded($userId, $maxClient, $db)) {
                 return;
             }
 
@@ -1834,8 +1958,366 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
                 return;
             }
 
-            // 3. Перевод на стандартную модерацию (бесплатная / коммерческая через ЮKassa)
+            // 3. Проверка доступности слота платного закрепления в канале
+            $pinService = new PinnedPostService();
+            $pinEnabled = defined('PIN_SLOT_ENABLED') && PIN_SLOT_ENABLED;
+            $slotFree   = $pinEnabled && $pinService->isSlotAvailable($db);
+
+            if ($slotFree) {
+                $tariffs = $pinService->getTariffs();
+                $channelNick = defined('MAX_CHANNEL_NAME') ? ltrim(MAX_CHANNEL_NAME, '@') : 'your_channel_name';
+                $pinChoiceText = "🎉 <b>Ваше объявление готово!</b>\n\n"
+                    . "🌟 <b>Топ-место в канале прямо сейчас свободно!</b>\n"
+                    . "Вы можете закрепить объявление в самом верху канала @{$channelNick}, чтобы его увидели все подписчики и покупатели:\n\n"
+                    . "• <b>Бесплатно</b> — стандартная публикация в ленту после проверки\n"
+                    . "• <b>Закреп на 6, 12 или 24 ч</b> — максимальный охват и приоритет в топе канала";
+
+                if (!empty($callbackId)) {
+                    $maxClient->sendAnswer($callbackId);
+                }
+                if (!empty($msgId)) {
+                    $maxClient->editMessage($msgId, $pinChoiceText, getMaxPinChoiceKeyboard($adId, $tariffs));
+                } else {
+                    $maxClient->sendMessage((string)$userId, $pinChoiceText, getMaxPinChoiceKeyboard($adId, $tariffs));
+                }
+                return;
+            }
+
+            // 4. Слот занят или отключен — перевод на бесплатную модерацию
             processFreeAdSubmission($adId, $userId, $db, $maxClient, $callbackId, $msgId);
+            return;
+        }
+
+        // --- Выбор бесплатной публикации в меню закрепа: pin_select_free_{adId} ---
+        if (str_starts_with($payload, 'pin_select_free_')) {
+            $adId = (int)str_replace('pin_select_free_', '', $payload);
+
+            // Мгновенный ответ и скрытие кнопок выбора закрепа
+            if (!empty($callbackId)) {
+                $maxClient->sendAnswer($callbackId);
+            }
+            if (!empty($msgId)) {
+                $maxClient->editMessage($msgId, "⏳ <b>Отправка объявления на модерацию...</b>\n\nПожалуйста, подождите...", []);
+            }
+
+            processFreeAdSubmission($adId, $userId, $db, $maxClient, null, $msgId);
+            return;
+        }
+
+        // --- Выбор платного тарифа закрепа: pin_select_{adId}_{hours} (Защита от Race Condition + Vision + MCP) ---
+        if (preg_match('/^pin_select_(\d+)_(\d+)$/', $payload, $pinMatches)) {
+            $adId  = (int)$pinMatches[1];
+            $hours = (int)$pinMatches[2];
+            $adInfo = $db->getAdInfo($adId);
+
+            if (!$adInfo) {
+                if (!empty($callbackId)) {
+                    $maxClient->sendAnswer($callbackId, "Объявление #{$adId} не найдено.");
+                }
+                return;
+            }
+
+            // Защита авторства
+            if ((string)($adInfo['chat_id'] ?? '') !== (string)$userId) {
+                if (!empty($callbackId)) {
+                    $maxClient->sendAnswer($callbackId, "У вас нет прав на это объявление.");
+                }
+                return;
+            }
+
+            // Защита от повторных кликов (Double-Click / Race Condition Guard)
+            if (($adInfo['pay_type'] ?? '') === 'pin_checking') {
+                if (!empty($callbackId)) {
+                    $maxClient->sendAnswer($callbackId, "Объявление уже проверяется ИИ-агентом. Пожалуйста, подождите...", true);
+                }
+                return;
+            }
+
+            // Атомарный захват блокировки
+            if (!$db->setPinChecking($adId)) {
+                if (!empty($callbackId)) {
+                    $maxClient->sendAnswer($callbackId, "Запрос уже обрабатывается...", true);
+                }
+                return;
+            }
+
+            // Проверка слота закрепа
+            $pinService = new PinnedPostService();
+            if (!$pinService->isSlotAvailable($db)) {
+                $db->resetPinChecking($adId);
+                if (!empty($callbackId)) {
+                    $maxClient->sendAnswer($callbackId, "Слот закрепления только что был занят другим участником.", true);
+                }
+                $raceNotice = "⏳ <b>Слот закрепления прямо сейчас занят!</b>\n\n"
+                    . "Другой пользователь только что забронировал топ-место в канале.\n"
+                    . "Ваше объявление отправлено на стандартную бесплатную проверку администратору.";
+                if (!empty($msgId)) {
+                    $maxClient->editMessage($msgId, $raceNotice, getMaxStartKeyboard());
+                } else {
+                    $maxClient->sendMessage((string)$userId, $raceNotice, getMaxStartKeyboard());
+                }
+                processFreeAdSubmission($adId, $userId, $db, $maxClient, null, null);
+                return;
+            }
+
+            // Мгновенный ответ MAX API и скрытие кнопок (Loading State)
+            if (!empty($callbackId)) {
+                $maxClient->sendAnswer($callbackId);
+            }
+
+            $tariff = $pinService->getTariff($hours);
+            $price = $tariff ? (float)$tariff['price'] : 100.00;
+            $priceFmt = number_format($price, 0, '.', ' ');
+            $channelNick = defined('MAX_CHANNEL_NAME') ? ltrim(MAX_CHANNEL_NAME, '@') : 'your_channel_name';
+
+            $loadingText = "⏳ <b>Проверка объявления и подготовка счета...</b>\n\n"
+                . "• Выбранный тариф: <b>Закреп на {$hours} часов ({$priceFmt} ₽)</b> в топе @{$channelNick}\n"
+                . "🤖 ИИ-агент безопасности проверяет объявление на соответствие правилам и формирует счет на оплату в ЮKassa.\n\n"
+                . "<i>Пожалуйста, подождите несколько секунд...</i>";
+
+            if (!empty($msgId)) {
+                // ПЕРЕДАЧА ПУСТОГО МАССИВА КНОПОК [] СКРЫВАЕТ КНОПКИ В МЕССЕНДЖЕРЕ MAX
+                $maxClient->editMessage($msgId, $loadingText, []);
+            }
+
+            // Сбор всех фотографий объявления для передачи в Vision LLM
+            $photos = $db->getAdPhotos($adId);
+            $photoUrls = array_values(array_filter(array_map(fn($p) => $p['photo_url'] ?? null, $photos)));
+
+            require_once __DIR__ . '/classes/AiModerator.php';
+            $aiModerator = new AiModerator();
+            $mcpClient = new YooKassaMcpClient();
+
+            try {
+                $modRes = $aiModerator->moderateAndCreatePinnedPayment(
+                    $adInfo['text'] ?? '',
+                    $photoUrls,
+                    $adId,
+                    $hours,
+                    $price,
+                    $mcpClient,
+                    $maxClient
+                );
+            } catch (\Throwable $e) {
+                maxLog("[PIN Payment Error] adId={$adId}: " . $e->getMessage(), 'pins_error.log');
+                $modRes = ['approved' => false, 'reason' => 'Временный сбой платежного сервиса'];
+            }
+
+            // Телеметрия в админ-чат MAX (отправляется при MCP_DEMO_TRACE_TO_ADMIN === true как при успехе, так и при отказе)
+            if (defined('MCP_DEMO_TRACE_TO_ADMIN') && MCP_DEMO_TRACE_TO_ADMIN === true) {
+                $adminUserId = defined('MAX_ADMIN_USER_ID') ? (string)MAX_ADMIN_USER_ID : '';
+                if (!empty($adminUserId) && $adminUserId !== '0' && !empty($modRes['trace_summary'])) {
+                    try {
+                        require_once __DIR__ . '/classes/McpDemoTracer.php';
+                        $tracer = McpDemoTracer::getInstance();
+                        $cardText = $tracer->formatTelemetryCard($modRes['trace_summary']);
+                        $maxClient->sendMessage($adminUserId, $cardText);
+                    } catch (\Throwable $e) {
+                        maxLog("[MCP_DEMO_TRACE_ERROR] " . $e->getMessage(), 'mcp_error.log');
+                    }
+                }
+            }
+
+            // Если модератор безопасности отклонил объявление
+            if (empty($modRes['approved'])) {
+                $db->resetPinChecking($adId);
+                $refuseReason = htmlspecialchars($modRes['reason'] ?? 'Нарушение правил безопасности');
+                $failNotice = "🚫 <b>Платное закрепление недоступно:</b>\n\n"
+                    . "• <b>Причина:</b> {$refuseReason}\n\n"
+                    . "Пожалуйста, скорректируйте объявление согласно правилам.";
+                if (!empty($msgId)) {
+                    $maxClient->editMessage($msgId, $failNotice, getMaxStartKeyboard());
+                } else {
+                    $maxClient->sendMessage((string)$userId, $failNotice, getMaxStartKeyboard());
+                }
+                return;
+            }
+
+            $paymentId  = $modRes['payment_id'] ?? '';
+            $confirmUrl = $modRes['confirmation_url'] ?? '';
+
+            if (empty($paymentId) || empty($confirmUrl)) {
+                $db->resetPinChecking($adId);
+                $errNotice = "⚠️ <b>Не удалось сформировать счет на оплату.</b>\n\n"
+                    . "Произошла ошибка связи с платежным шлюзом ЮKassa. Пожалуйста, попробуйте еще раз позже.";
+                if (!empty($msgId)) {
+                    $maxClient->editMessage($msgId, $errNotice, getMaxStartKeyboard());
+                } else {
+                    $maxClient->sendMessage((string)$userId, $errNotice, getMaxStartKeyboard());
+                }
+                return;
+            }
+
+            // Фиксация брони слота в БД
+            $db->reservePinSlot($adId, $hours, $price, $paymentId, $confirmUrl);
+
+            $payPrompt = "📌 <b>Закрепление объявления #{$adId} в топе канала</b>\n\n"
+                . "• <b>Тариф:</b> Закреп на {$hours} часов в самом верху канала @{$channelNick}\n"
+                . "• <b>Сумма к оплате:</b> {$priceFmt} ₽\n\n"
+                . "Оплатите счет удобным способом (банковская карта, СБП и др.) по кнопке ниже:\n\n"
+                . "⏳ <i>Бронь слота сохраняется за вами на 15 минут. Если оплата не поступит, бронь автоматически освободится для других участников.</i>";
+
+            $payKeyboard = getMaxPinPaymentKeyboard($confirmUrl, $adId, $price);
+
+            if (!empty($msgId)) {
+                $maxClient->editMessage($msgId, $payPrompt, $payKeyboard);
+            } else {
+                $maxClient->sendMessage((string)$userId, $payPrompt, $payKeyboard);
+            }
+            return;
+        }
+
+        // --- Проверка статуса оплаты закрепа: check_pin_pay_{id} ---
+        if (str_starts_with($payload, 'check_pin_pay_')) {
+            $adId = (int)str_replace('check_pin_pay_', '', $payload);
+
+            // 1. Мгновенный ответ MAX API — гасим спиннер кнопки
+            if (!empty($callbackId)) {
+                $maxClient->sendAnswer($callbackId);
+            }
+
+            $adInfo = $db->getAdInfo($adId);
+            if (!$adInfo) {
+                $maxClient->sendMessage((string)$userId, "⚠️ Объявление #{$adId} не найдено.");
+                return;
+            }
+
+            // 2. Проверка авторства (только автор или администратор бота)
+            $isOwner = ((string)($adInfo['chat_id'] ?? '') === (string)$userId);
+            $adminUserIdVal = defined('MAX_ADMIN_USER_ID') ? (string)MAX_ADMIN_USER_ID : '';
+            $isAdmin = (!empty($adminUserIdVal) && $adminUserIdVal !== '0' && (string)$userId === $adminUserIdVal);
+
+            if (!$isOwner && !$isAdmin) {
+                $maxClient->sendMessage((string)$userId, "⚠️ Это не ваше объявление.");
+                return;
+            }
+
+            // 3. Запрос статуса платежа
+            $mcpPaymentId = !empty($adInfo['mcp_payment_id']) ? $adInfo['mcp_payment_id'] : ($adInfo['yookassa_payment_id'] ?? '');
+            $mcpClient = new YooKassaMcpClient();
+            $paymentData = !empty($mcpPaymentId) ? $mcpClient->getPayment($mcpPaymentId) : null;
+            $payStatus = $paymentData['status'] ?? '';
+
+            // Трейсинг проверки оплаты ЮKassa MCP (Шаг 5)
+            if (!empty($mcpPaymentId)) {
+                try {
+                    require_once __DIR__ . '/classes/McpDemoTracer.php';
+                    $tracer = McpDemoTracer::getInstance();
+                    $mcpStats = $mcpClient->getLastRequestStats();
+                    $httpCode = (int)($mcpStats['http_code'] ?? 200);
+                    $durMs = (int)($mcpStats['duration_ms'] ?? 0);
+                    $tracer->logPaymentVerify($adId, (string)$mcpPaymentId, $httpCode, $durMs, $payStatus ?: 'pending');
+
+                    if (defined('MCP_DEMO_TRACE_TO_ADMIN') && MCP_DEMO_TRACE_TO_ADMIN === true) {
+                        $adminTraceTarget = defined('MAX_ADMIN_USER_ID') ? (string)MAX_ADMIN_USER_ID : '';
+                        if (!empty($adminTraceTarget) && $adminTraceTarget !== '0') {
+                            $verifyCard = $tracer->formatVerifyCard($adId, (string)$mcpPaymentId, $httpCode, $durMs, $payStatus ?: 'pending');
+                            $maxClient->sendMessage($adminTraceTarget, $verifyCard);
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    maxLog("[MCP_VERIFY_TRACE_ERROR] " . $e->getMessage(), 'mcp_error.log');
+                }
+            }
+
+            // 4. Ветка УСПЕШНОЙ оплаты
+            if ($payStatus === 'succeeded' || ($adInfo['pin_status'] ?? '') === 'paid') {
+                $db->setPinPaid($adId);
+                $db->setAdModeration($adId, 1, 0);
+
+                $hours = (int)($adInfo['pin_duration_hours'] ?? 6);
+                $successNotice = "✅ <b>Оплата за закреп объявления #{$adId} успешно получена!</b>\n\n"
+                    . "Выбранный тариф: <b>{$hours} часов в топе канала</b>.\n"
+                    . "Объявление передано администратору для публикации и закрепления в топе.";
+
+                $editSuccess = false;
+                if (!empty($msgId)) {
+                    $editRes = $maxClient->editMessage($msgId, $successNotice, getMaxStartKeyboard());
+                    $editSuccess = ($editRes && !empty($editRes['success']));
+                }
+                if (empty($msgId) || !$editSuccess) {
+                    $maxClient->sendMessage((string)$userId, $successNotice, getMaxStartKeyboard());
+                }
+
+                // Уведомление администратору с кнопкой «Опубликовать и закрепить»
+                $adminUserId = defined('MAX_ADMIN_USER_ID') ? (string)MAX_ADMIN_USER_ID : '';
+                if (!empty($adminUserId) && $adminUserId !== '0') {
+                    $photos = $db->getAdPhotos($adId);
+                    $updatedAd = $db->getAdInfo($adId) ?: $adInfo;
+                    $adminText = formatAdminCardPost($updatedAd, count($photos), 'moderation', null, null);
+                    $adminAttachments = [];
+                    foreach ($photos as $p) {
+                        $adminAttachments[] = [
+                            'type'    => 'image',
+                            'payload' => ['token' => $p['photo_id']],
+                        ];
+                    }
+                    $adminKeyboard = getMaxAdminCardKeyboard($adId, $adInfo['chat_id'] ?? '', false, 1, 'paid');
+                    $adminMid = $db->getAdminCardMessageId($adId);
+                    if (!empty($adminMid)) {
+                        $maxClient->editMessage($adminMid, $adminText, $adminKeyboard, $adminAttachments);
+                    } else {
+                        $res = $maxClient->sendMessage($adminUserId, $adminText, $adminKeyboard, $adminAttachments);
+                        if (!empty($res['data']['message']['body']['mid'])) {
+                            $db->saveAdminCardMessageId($adId, $res['data']['message']['body']['mid']);
+                        }
+                    }
+                }
+                return;
+            }
+
+            // 5. Ветка ИСТЕЧЕНИЯ БРОНИ (15 минут) и занятости слота
+            $reservedAt = !empty($adInfo['pin_reserved_at']) ? strtotime($adInfo['pin_reserved_at']) : 0;
+            $isExpired = (time() - $reservedAt) > 900; // 15 минут
+
+            $pinService = new PinnedPostService();
+            if ($isExpired && !$pinService->isSlotAvailable($db)) {
+                $db->cancelPinReservation($adId);
+                $expiredNotice = "⌛ <b>15 минут на оплату закрепа истекли.</b>\n\n"
+                    . "Бронь слота была снята. Ваше объявление передано на стандартную бесплатную публикацию в ленту канала.";
+                if (!empty($msgId)) {
+                    $maxClient->editMessage($msgId, $expiredNotice, getMaxStartKeyboard());
+                } else {
+                    $maxClient->sendMessage((string)$userId, $expiredNotice, getMaxStartKeyboard());
+                }
+                processFreeAdSubmission($adId, $userId, $db, $maxClient, null, null);
+                return;
+            }
+
+            // 6. Ветка ОЖИДАНИЯ ПЛАТЕЖА (pending / waiting_for_capture / банк обрабатывает платеж)
+            $payUrl = $adInfo['mcp_payment_url'] ?? $adInfo['yookassa_payment_url'] ?? '';
+            $hours = (int)($adInfo['pin_duration_hours'] ?? 6);
+            $price = (float)($adInfo['pin_price'] ?? 100);
+            $priceStr = number_format($price, 0, '.', ' ');
+            $keyboard = !empty($payUrl) ? getMaxPinPaymentKeyboard($payUrl, $adId, $price) : null;
+
+            $pendingNotice = "⏳ <b>Оплата за закреп объявления #{$adId} пока не поступила.</b>\n\n"
+                . "Тариф: <b>{$hours} часов в топе ({$priceStr} ₽)</b>.\n\n"
+                . "💡 <i>Если вы уже оплатили счет, подтверждение от банка и ЮKassa может занять от 10 до 30 секунд. Подождите немного и нажмите кнопку «🔄 Я оплатил (проверить)» снова.</i>\n\n"
+                . "Если вы еще не завершили оплату — перейдите к платежу по кнопке ниже:";
+
+            $maxClient->sendMessage((string)$userId, $pendingNotice, $keyboard);
+            return;
+        }
+
+        // --- Отказ от платного закрепа: cancel_pin_{id} ---
+        if (str_starts_with($payload, 'cancel_pin_')) {
+            $adId = (int)str_replace('cancel_pin_', '', $payload);
+            $adInfo = $db->getAdInfo($adId);
+            if ($adInfo) {
+                $db->cancelPinReservation($adId);
+                if (!empty($callbackId)) {
+                    $maxClient->sendAnswer($callbackId, "Закрепление отменено.");
+                }
+                $cancelNotice = "ℹ️ <b>Вы отказались от платного закрепления.</b>\n\n"
+                    . "Объявление передано на стандартную бесплатную модерацию администратору.";
+                if (!empty($msgId)) {
+                    $maxClient->editMessage($msgId, $cancelNotice, getMaxStartKeyboard());
+                } else {
+                    $maxClient->sendMessage((string)$userId, $cancelNotice, getMaxStartKeyboard());
+                }
+                processFreeAdSubmission($adId, $userId, $db, $maxClient, null, null);
+            }
             return;
         }
 
@@ -1846,6 +2328,17 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
         $isAdminUser = ($adminUserIdVal === 0 || (int)$userId === $adminUserIdVal);
 
         $adminMsgId = $msgId;
+
+        // --- Админ: Опубликовать и закрепить объявление в топе (cmd_pin_publish_{id}) ---
+        if (str_starts_with($payload, 'cmd_pin_publish_')) {
+            if (!$isAdminUser) {
+                $maxClient->sendAnswer($callbackId, "У вас нет прав администратора.");
+                return;
+            }
+            $adId = (int)str_replace('cmd_pin_publish_', '', $payload);
+            adminPublishAndPinAd($adId, $maxClient, $db, $callbackId, $adminMsgId);
+            return;
+        }
 
         // --- Админ: Опубликовать пост сразу (cmd_post_{id} или admin_approve_{id}) ---
         if (str_starts_with($payload, 'cmd_post_') || str_starts_with($payload, 'admin_approve_')) {
@@ -2470,6 +2963,113 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
                 return;
             }
 
+            // /mcp_trace [adId] — Хронология трейса ЮKassa MCP и ИИ-агента
+            if (preg_match('/^\/mcp_trace(?:\s+(\d+))?$/i', trim($text), $traceMatches)) {
+                $targetAdId = !empty($traceMatches[1]) ? (int)$traceMatches[1] : null;
+                require_once __DIR__ . '/classes/McpDemoTracer.php';
+                $tracer = McpDemoTracer::getInstance();
+
+                if ($targetAdId === null) {
+                    $targetAdId = $tracer->getLastAdId();
+                }
+
+                if ($targetAdId === null) {
+                    $maxClient->sendMessage((string)$userId, "⚠️ В журнале <code>logs/mcp_demo_trace.jsonl</code> пока нет записей о закрепах.", getMaxStartKeyboard());
+                    return;
+                }
+
+                $traces = $tracer->getTracesByAd($targetAdId);
+                if (empty($traces)) {
+                    $maxClient->sendMessage((string)$userId, "⚠️ Трейсов по объявлению #{$targetAdId} не найдено.", getMaxStartKeyboard());
+                    return;
+                }
+
+                $report = "📊 <b>Хронология трейса ЮKassa MCP и Агента (#{$targetAdId})</b>\n\n";
+                foreach ($traces as $t) {
+                    $stepName = $t['step'] ?? '';
+                    $timeStr = !empty($t['timestamp']) ? date('H:i:s', strtotime($t['timestamp'])) : '';
+                    $d = $t['data'] ?? [];
+
+                    switch ($stepName) {
+                        case 'mcp_tools_discovery':
+                            $src = htmlspecialchars((string)($d['source'] ?? 'cache'));
+                            $cnt = (int)($d['total_tools_count'] ?? 0);
+                            $passed = htmlspecialchars(implode(', ', $d['tools_passed_to_llm'] ?? []));
+                            $report .= "• <code>[{$timeStr}]</code> 🛠 <b>Discovery:</b> {$src} ({$cnt} tools, в LLM: <code>{$passed}</code>)\n";
+                            break;
+                        case 'llm_agent_decision':
+                            $dur = (int)($d['duration_ms'] ?? 0);
+                            $fn = htmlspecialchars((string)($d['tool_call_name'] ?? 'нет'));
+                            $photos = (int)($d['photos_count'] ?? 0);
+                            $report .= "• <code>[{$timeStr}]</code> 🤖 <b>LLM Decision:</b> {$dur} мс, фото: {$photos}, tool: <code>{$fn}</code>\n";
+                            break;
+                        case 'mcp_rpc_request':
+                            $method = htmlspecialchars((string)($d['method'] ?? 'tools/call'));
+                            $tool = htmlspecialchars((string)($d['tool_name'] ?? ''));
+                            $report .= "• <code>[{$timeStr}]</code> 📤 <b>RPC Request:</b> <code>{$method} -> {$tool}</code>\n";
+                            break;
+                        case 'mcp_rpc_response':
+                            $code = (int)($d['http_code'] ?? 200);
+                            $dur = (int)($d['duration_ms'] ?? 0);
+                            $pid = (string)($d['payment_id'] ?? '');
+                            $pidShort = htmlspecialchars($pid !== '' ? (mb_substr($pid, 0, 8) . '...') : 'нет');
+                            $report .= "• <code>[{$timeStr}]</code> 📥 <b>RPC Response:</b> HTTP {$code} ({$dur} мс), ID: <code>{$pidShort}</code>\n";
+                            break;
+                        case 'mcp_payment_verify':
+                            $status = htmlspecialchars((string)($d['status'] ?? 'pending'));
+                            $dur = (int)($d['duration_ms'] ?? 0);
+                            $badge = $status === 'succeeded' ? '✅' : '⏳';
+                            $report .= "• <code>[{$timeStr}]</code> 🔍 <b>Verify:</b> {$badge} {$status} ({$dur} мс)\n";
+                            break;
+                    }
+                }
+
+                $report .= "\n📁 Лог-файл: <code>logs/mcp_demo_trace.jsonl</code>";
+                $maxClient->sendMessage((string)$userId, $report, getMaxStartKeyboard());
+                return;
+            }
+
+            // /mcp_refresh — Принудительное обновление кэша схем ЮKassa MCP
+            if (trim($text) === '/mcp_refresh') {
+                $mcpClient = new YooKassaMcpClient();
+                $startTs = microtime(true);
+                $tools = $mcpClient->getTools(true);
+                $durationMs = (int)round((microtime(true) - $startTs) * 1000);
+                $toolsCount = count($tools);
+                $disc = $mcpClient->getLastDiscoveryInfo();
+                $srcLabel = htmlspecialchars((string)($disc['source'] ?? 'live_rpc'));
+
+                $msg = "🔄 <b>Обновление схемы инструментов ЮKassa MCP</b>\n\n"
+                    . "• <b>Endpoint:</b> <code>https://mcp.yookassa.ru</code>\n"
+                    . "• <b>Метод:</b> JSON-RPC 2.0 <code>tools/list</code> (источник: <code>{$srcLabel}</code>)\n"
+                    . "• <b>Время ответа:</b> <b>{$durationMs} мс</b>\n"
+                    . "• <b>Получено инструментов:</b> <b>{$toolsCount}</b>\n"
+                    . "• <b>Кэш обновлен:</b> <code>cache/yookassa_mcp_tools.json</code>\n\n"
+                    . "📋 <b>Список инструментов MCP:</b>\n";
+
+                $i = 1;
+                foreach ($tools as $t) {
+                    $name = htmlspecialchars((string)($t['name'] ?? 'unknown'));
+                    $desc = htmlspecialchars((string)($t['description'] ?? ''));
+                    $descShort = mb_substr($desc, 0, 70) . (mb_strlen($desc) > 70 ? '...' : '');
+                    $msg .= "{$i}. <code>{$name}</code> — {$descShort}\n";
+                    $i++;
+                }
+
+                $maxClient->sendMessage((string)$userId, $msg, getMaxStartKeyboard());
+                return;
+            }
+
+            // /unpin или /pin_reset — Мгновенное снятие текущего закрепа и сброс слота (для демо)
+            if (preg_match('/^\/(?:unpin|pin_reset)$/i', trim($text))) {
+                $pinService = new PinnedPostService();
+                $resetStats = $pinService->resetPinSlot($maxClient, $db);
+                $resetCount = (int)($resetStats['reset_count'] ?? 0);
+
+                $msg = "✅ <b>Слот закрепа освобождён</b> (сброшено записей: <b>{$resetCount}</b>). Можно запускать новую демонстрацию!";
+                $maxClient->sendMessage((string)$userId, $msg, getMaxStartKeyboard());
+                return;
+            }
         }
 
         // --- Диагностическая команда: /debug или /status ---
@@ -2478,6 +3078,10 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
             $dbName = defined('DB_NAME') ? DB_NAME : 'не задано';
             $dbHost = defined('DB_HOST') ? DB_HOST : 'localhost';
             $todayCount = $db->countTodayAds($userId);
+            $dailyLimit = getAdDailyLimit();
+            $limitStatsLine = $dailyLimit > 0
+                ? "📊 <b>Подано объявлений сегодня:</b> {$todayCount} из {$dailyLimit}\n\n"
+                : "📊 <b>Подано объявлений сегодня:</b> {$todayCount} (без лимита)\n\n";
             $channelId = defined('MAX_CHANNEL_CHAT_ID') ? MAX_CHANNEL_CHAT_ID : 'не задан';
             $adminId = defined('MAX_ADMIN_USER_ID') ? MAX_ADMIN_USER_ID : 'не задан';
 
@@ -2493,7 +3097,7 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
                 . "📢 <b>Channel ID в config:</b> <code>{$channelId}</code>\n"
                 . "⚙️ <b>Текущее FSM-состояние:</b> <code>" . ($userCommand ?: 'нет (главное меню)') . "</code>\n"
                 . "📝 <b>ID черновика в БД:</b> <code>" . ($draftId ?: 'нет') . "</code>\n"
-                . "📊 <b>Подано объявлений сегодня:</b> {$todayCount} из 2\n\n"
+                . $limitStatsLine
                 . "💡 <i>Для начала подачи объявления нажмите кнопку ниже или отправьте фразу «Подать объявление».</i>";
 
             $maxClient->sendMessage((string)$userId, $debugMsg, getMaxStartKeyboard());
@@ -2520,10 +3124,7 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
             $text === '/new' ||
             $text === '/add'
         ) {
-            $todayAds = $db->countTodayAds($userId);
-            if ($todayAds >= 2) {
-                $limitMsg = "⚠️ <b>Лимит исчерпан:</b> вы уже отправили 2 объявления сегодня.\nЛимит сбрасывается ежедневно в 00:00.\nДля возврата в меню нажмите /start.";
-                $maxClient->sendMessage((string)$userId, $limitMsg, getMaxStartKeyboard());
+            if (isAdDailyLimitExceeded($userId, $maxClient, $db)) {
                 return;
             }
 
@@ -2605,10 +3206,11 @@ function handleMaxUpdate(array $update, MaxApiClient $maxClient, Db $db): void
         if ($text === '/start' || str_starts_with($text, '/start')) {
             $db->clearUserCommand($userId);
 
-            $todayAds = $db->countTodayAds($userId);
-            if ($todayAds >= 2) {
+            $dailyLimit = getAdDailyLimit();
+            $todayAds = $dailyLimit > 0 ? $db->countTodayAds($userId) : 0;
+            if ($dailyLimit > 0 && $todayAds >= $dailyLimit) {
                 $welcomeText = "👋 Здравствуйте, <b>" . htmlspecialchars($userName) . "</b>!\n\n"
-                    . "⚠️ <b>Вы уже отправили 2 объявления сегодня.</b>\n"
+                    . "⚠️ <b>Вы уже отправили {$dailyLimit} объявлений сегодня.</b>\n"
                     . "Суточный лимит сбросится в 00:00.\n\n"
                     . "Вы можете ознакомиться с правилами барахолки или просмотреть ваши объявления:";
             } else {

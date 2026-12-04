@@ -184,7 +184,7 @@
 | `setCommand($chat_id, $comand): void` | Устанавливает или обновляет FSM-состояние пользователя в `bufer_baraholka_bot`. |
 | `getUserCommand($chat_id): string` | Получает текущее FSM-состояние пользователя. |
 | `clearUserCommand($chat_id): void` | Удаляет состояние пользователя из буфера (выход в главное меню). |
-| `countTodayAds($chat_id): int` | Считает количество поданных объявлений за текущие сутки (лимит 2). |
+| `countTodayAds($chat_id): int` | Считает количество поданных объявлений за текущие сутки (для проверки суточного лимита `AD_DAILY_LIMIT`). |
 | `getUserAdStats($chat_id): array` | Возвращает статистику поданных объявлений пользователя: за последние 3 дня (`count_3days`) и за все время (`count_total`). Исключает незавершенные черновики. |
 | `createAd($chat_id, $user, $fn, $ln, $ph, $text): ?string` | Создает запись черновика в `base_baraholka` (`moder = 0, post = 0`) и возвращает ее ID. |
 | `getDraftId($chat_id): ?int` | Находит активный незавершенный черновик (`moder = 0, post = 0`). |

@@ -26,12 +26,25 @@ CREATE TABLE IF NOT EXISTS `base_baraholka` (
     `ai_confidence` FLOAT DEFAULT NULL COMMENT 'Уверенность модели 0.0 - 1.0',
     `yookassa_payment_id` VARCHAR(64) DEFAULT NULL COMMENT 'ID платежа в ЮKassa',
     `yookassa_payment_url` VARCHAR(512) DEFAULT NULL COMMENT 'Ссылка на страницу оплаты',
+    `pin_duration_hours` INT DEFAULT NULL COMMENT 'Длительность закрепа в часах (6, 12, 24)',
+    `pin_price` DECIMAL(10,2) DEFAULT NULL COMMENT 'Стоимость закрепа в рублях',
+    `pin_status` ENUM('none', 'pending_payment', 'paid', 'active', 'expired', 'cancelled') NOT NULL DEFAULT 'none' COMMENT 'Статус закрепа в канале',
+    `pin_reserved_at` DATETIME DEFAULT NULL COMMENT 'Время брони слота закрепа (таймаут оплаты 15 минут)',
+    `pin_until` DATETIME DEFAULT NULL COMMENT 'Время окончания закрепа в топе канала',
+    `pinned_at` DATETIME DEFAULT NULL COMMENT 'Время фактической публикации и закрепа',
+    `pinned_message_id` VARCHAR(64) DEFAULT NULL COMMENT 'ID закрепленного сообщения mid в MAX',
+    `mcp_payment_id` VARCHAR(64) DEFAULT NULL COMMENT 'ID платежа ЮKassa, созданного через MCP',
+    `mcp_payment_url` VARCHAR(512) DEFAULT NULL COMMENT 'Ссылка на страницу оплаты из MCP',
     INDEX `idx_chat_id` (`chat_id`),
     INDEX `idx_moder` (`moder`),
     INDEX `idx_post` (`post`),
     INDEX `idx_date` (`date`),
     INDEX `idx_ai_verdict` (`ai_verdict`),
-    INDEX `idx_yookassa_payment` (`yookassa_payment_id`)
+    INDEX `idx_yookassa_payment` (`yookassa_payment_id`),
+    INDEX `idx_pin_status` (`pin_status`),
+    INDEX `idx_pin_reserved` (`pin_reserved_at`),
+    INDEX `idx_pin_until` (`pin_until`),
+    INDEX `idx_mcp_payment` (`mcp_payment_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 2. Буфер пользователей и состояний (Реестр аудитории для рассылок + FSM)
