@@ -534,3 +534,40 @@ function sendAdminContact(MaxApiClient $maxClient, string|int $userId): void {
 
     $maxClient->sendContact((string)$userId, $replyMsg, $adminId, $contactTitle, $contactKeyboard);
 }
+
+/**
+ * Определяет доступную для записи директорию для lock-файлов Cron.
+ * Если основная директория недоступна для создания или записи (например, при запуске от www-data),
+ * используется изолированная директория в sys_get_temp_dir() с хэшем от пути проекта.
+ *
+ * @param string      $primaryDir  Основная директория (например, __DIR__ . '/locks/')
+ * @param string      $botRootDir  Корневая директория проекта для изоляции lock-файлов разных ботов
+ * @param string|null $tempBaseDir Базовая временная директория (по умолчанию sys_get_temp_dir())
+ * @return string|null Путь к директории с завершающим разделителем или null при ошибке
+ */
+function resolveCronLockDir(string $primaryDir, string $botRootDir = __DIR__, ?string $tempBaseDir = null): ?string {
+    $normalize = static function (string $path): string {
+        return rtrim($path, '/\\') . DIRECTORY_SEPARATOR;
+    };
+
+    $primary = $normalize($primaryDir);
+    if (!is_dir($primary)) {
+        @mkdir($primary, 0775, true);
+    }
+    if (is_dir($primary) && is_writable($primary)) {
+        return $primary;
+    }
+
+    // Fallback в системный temp с изоляцией по хэшу пути проекта, чтобы разные боты не пересекались
+    $baseTemp = $tempBaseDir !== null ? $tempBaseDir : sys_get_temp_dir();
+    $botHash = substr(md5($botRootDir), 0, 12);
+    $fallback = $normalize($baseTemp) . 'baraholka_locks_' . $botHash . DIRECTORY_SEPARATOR;
+    if (!is_dir($fallback)) {
+        @mkdir($fallback, 0775, true);
+    }
+    if (is_dir($fallback) && is_writable($fallback)) {
+        return $fallback;
+    }
+
+    return null;
+}

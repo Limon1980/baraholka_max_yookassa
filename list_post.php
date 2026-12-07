@@ -25,22 +25,32 @@ require_once __DIR__ . '/classes/Db.php';
 require_once __DIR__ . '/func.lib.php';
 require_once __DIR__ . '/keyboard.php';
 
-$lockDir = __DIR__ . '/locks/';
-if (!is_dir($lockDir)) {
-    @mkdir($lockDir, 0777, true);
+$primaryLockDir = __DIR__ . '/locks/';
+$lockDir = resolveCronLockDir($primaryLockDir, __DIR__);
+if ($lockDir === null) {
+    $errMsg = "[CRON_ERROR] Не удалось подготовить директорию для lock-файла (проверьте права на {$primaryLockDir} и системный temp).";
+    maxLog($errMsg, 'cron.log');
+    fwrite(STDERR, $errMsg . "\n");
+    exit(1);
 }
 $lockFile = $lockDir . 'cron_queue.lock';
 
 // Проверка lock-файла (защита от наложения процессов)
 if (file_exists($lockFile)) {
+    $mtime = @filemtime($lockFile);
     // Если lock-файл старше 10 минут (600 сек) — аварийное снятие зависшего лока
-    if (time() - filemtime($lockFile) > 600) {
+    if ($mtime !== false && (time() - $mtime > 600)) {
         @unlink($lockFile);
     } else {
         exit("Cron locked: another process is running.\n");
     }
 }
-touch($lockFile);
+if (!@touch($lockFile)) {
+    $errMsg = "[CRON_ERROR] Не удалось создать lock-файл: {$lockFile}. Проверьте права доступа.";
+    maxLog($errMsg, 'cron.log');
+    fwrite(STDERR, $errMsg . "\n");
+    exit(1);
+}
 
 try {
     $db = Db::getInstance();
