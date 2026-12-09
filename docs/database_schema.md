@@ -14,7 +14,10 @@
 | Поле | Тип | Индекс | Описание |
 |---|---|---|---|
 | `id` | `INT AUTO_INCREMENT` | `PRIMARY KEY` | Уникальный ID объявления |
-| `chat_id` | `VARCHAR(64)` | `INDEX` | ID автора объявления (числовой `user_id` пользователя в MAX) |
+| `chat_id` | `VARCHAR(64)` | `INDEX` | ID автора объявления (числовой `user_id` пользователя в MAX или `'parser'` для импортированных постов) |
+| `source_type` | `VARCHAR(32)` | - | Источник объявления: `'bot'` (по умолчанию) или `'parser'` (из донорского канала) |
+| `source_channel` | `VARCHAR(128)` | `UNIQUE (с source_message_id)` | ID или username донорского канала MAX |
+| `source_message_id` | `VARCHAR(128)` | `UNIQUE (с source_channel)` | ID сообщения в донорском канале MAX (защита от дублей) |
 | `username` | `VARCHAR(255)` | - | Никнейм автора в MAX (при наличии) |
 | `firstname` | `VARCHAR(255)` | - | Имя автора |
 | `lastname` | `VARCHAR(255)` | - | Фамилия автора |

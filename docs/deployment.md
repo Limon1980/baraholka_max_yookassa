@@ -63,6 +63,10 @@ php scripts/migrate_09.php
 
 # Задача 21 (платные закрепы и ЮKassa MCP):
 php scripts/migrate_21.php
+
+# Задача 29 (поля источника для парсера донорских каналов MAX):
+php scripts/migrate_29.php
+# Или прямой импорт: mysql -u root -p max_bd_baraholka < migrations/29_parser_source_fields.sql
 ```
 
 Скрипт автоматически создаст базу `max_bd_baraholka` и все необходимые таблицы (`base_baraholka`, `bufer_baraholka_bot`, `base_photo_baraholka`, `max_bot_messages`, `broadcast_log`, `list_message`, `admin_conversations`, `admin_conversation_messages`).
@@ -356,3 +360,50 @@ php tests/test_mcp_demo_polish.php              # проверка полиро�
 * `logs/yookassa.log` — запросы создания платежей, входящие Webhook-события и верификация статусов.
 * `logs/webhook.log` — основной поток входящих апдейтов от MAX.
   *(После проверки вернуть активность: `UPDATE bufer_baraholka_bot SET is_active = 1;`)*.
+
+---
+
+## 12. Парсер донорских каналов MAX (`PyMax` + PHP-импортер)
+
+Парсер предназначен для первичного наполнения канала-барахолки объявлениями из публичных донорских каналов MAX с использованием отдельного пользовательского аккаунта (SIM-карты).
+
+### 12.1. Установка Python-зависимостей в `venv`
+```bash
+cd /var/www/html/yookassa-mcp-classifieds-agent
+python3 -m venv venv
+source venv/bin/activate
+pip install -r scripts/parser/requirements.txt
+```
+
+### 12.2. Настройка конфигураций
+1. **Конфиг Python-коллектора (`scripts/parser/config.json`):**
+   ```bash
+   cp scripts/parser/config.sample.json scripts/parser/config.json
+   ```
+   Укажите номер телефона SIM-карты (`phone`), список донорских каналов (`channels`), паттерны очистки (`strip_patterns`) и лимиты (`max_posts_per_run`, `delay_min_sec`, `delay_max_sec`).
+2. **Конфиг PHP-импортера (`config.php`):**
+   ```php
+   const PARSER_ENABLED        = true;  // Включение PHP-импортера
+   const PARSER_AUTO_QUEUE     = true;  // true — сразу в очередь list_message; false — на модерацию админу
+   const PARSER_AI_FILTER      = true;  // Фильтрация спама и рекламы через AiModerator
+   const PARSER_MAX_TEXT_LEN   = 970;   // Максимальная длина текста объявления
+   ```
+
+### 12.3. Первичная авторизация SIM-карты (`auth_pymax.py`)
+Выполняется один раз интерактивно на сервере (по SMS-коду или QR-коду):
+```bash
+source venv/bin/activate
+python scripts/parser/auth_pymax.py
+```
+Сессия сохраняется в `cache/pymax_session/userbot.sqlite` (директория исключена из Git).
+
+### 12.4. Запуск по Cron и тестирование
+Рекомендуемый интервал запуска — каждые **15–30 минут** (для снижения риска блокировки аккаунта):
+```cron
+# Сбор новых постов из донорских каналов и импорт в очередь барахолки (каждые 20 минут)
+*/20 * * * * cd /var/www/html/yookassa-mcp-classifieds-agent && /var/www/html/yookassa-mcp-classifieds-agent/venv/bin/python scripts/parser/fetch_channels.py >> logs/parser.log 2>&1 && /usr/bin/php scripts/import_parsed_ads.php >> logs/parser.log 2>&1
+```
+Проверка автономного PHP-теста:
+```bash
+php tests/test_parsed_ads_import.php
+```

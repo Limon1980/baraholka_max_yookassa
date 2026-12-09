@@ -949,6 +949,39 @@
 5. **Автономное тестирование:**
    - Модульный CLI-тест [`tests/test_pin_payment_check.php`](../tests/test_pin_payment_check.php) покрывает 100% сценариев: валидацию ответов MCP, автоматический fallback на REST API `YooKassaClient::verifyPayment()`, нормализацию статусов (`succeeded`/`pending`), структуру клавиатуры `getMaxPinPaymentKeyboard`, разграничение прав доступа и тексты UX.
 
+---
+
+## 19. Парсер донорских каналов MAX (`PyMax` + PHP-импортер, Задача 29)
+
+### 19.1. Гибридная архитектура (Python-коллектор → JSON-буфер → PHP-процессор)
+Для первичного наполнения канала-барахолки объявлениями из публичных донорских каналов MAX реализован разделённый пайплайн, не дублирующий бизнес-логику PHP на Python:
+
+```text
+  [Донорский канал MAX]
+           │ (User API / PyMax в venv)
+           ▼
+  scripts/parser/fetch_channels.py  ──► cache/pymax_session/state.json (курсор)
+           │
+           ├──► cache/parser_media/ (скачанные фото с паузой 2-5 сек)
+           └──► cache/parser_inbox/<channel>_<mid>.json
+                     │
+                     ▼
+  scripts/import_parsed_ads.php (Cron / CLI)
+           ├──► Дедупликация (source_channel + source_message_id)
+           ├──► cleanParsedAdText() + get_phone()
+           ├──► AiModerator (при PARSER_AI_FILTER = true)
+           ├──► MaxApiClient::uploadFile() (перезалив фото от имени бота)
+           └──► Db::createParsedAd() ──► list_message (или админу на модерацию)
+```
+
+### 19.2. Ключевые особенности реализации
+* **Совместимость PyMax:** Модуль [`scripts/parser/pymax_compat.py`](../scripts/parser/pymax_compat.py) патчит валидацию входящих данных `PyMax` для стабильного чтения каналов и медиа.
+* **Безопасность и дедупликация:** Таблица `base_baraholka` расширена полями `source_type`, `source_channel`, `source_message_id` с уникальным индексом `uniq_source_msg`.
+* **Корректный UX публикаций:**
+  * В [`func.lib.php`](../func.lib.php) (`formatChannelPost`) для `source_type === 'parser'` не добавляется ссылка `👤 Автор` на несуществующий профиль бота.
+  * В [`list_post.php`](../list_post.php) для `source_type === 'parser'` пропускается отправка ЛС-уведомления автору.
+* **Автономное тестирование:** Сценарии очистки текста, форматирования постов и защиты от ЛС-уведомлений покрыты в [`tests/test_parsed_ads_import.php`](../tests/test_parsed_ads_import.php).
+
 
 
 

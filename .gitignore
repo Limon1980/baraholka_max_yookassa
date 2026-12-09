@@ -22,6 +22,7 @@ cache/pymax_session/
 GEMINI.md
 AGENTS.md
 .gemini/
+.agents/
 docs/agents/
 docs/*demo_guide*
 tasks/

@@ -339,3 +339,15 @@
   - Проверка принадлежности объявления автору или администратору.
 - [x] **Автономный тест:**
   - Разработка [`tests/test_pin_payment_check.php`](../tests/test_pin_payment_check.php) с валидацией эмуляции шлюзов и синтаксиса `php -l` (100% PASS).
+
+### ✅ Задача 29 (Парсер донорских каналов MAX: `PyMax` + PHP-импортер) — Выполнена
+- [x] **Python-коллектор (`scripts/parser/`):**
+  - Интерактивная авторизация пользовательского аккаунта [`scripts/parser/auth_pymax.py`](../scripts/parser/auth_pymax.py) (SMS/QR) с сохранением SQLite-сессии в `cache/pymax_session/`.
+  - Сборщик новых постов [`scripts/parser/fetch_channels.py`](../scripts/parser/fetch_channels.py) с курсором в `state.json`, антибан-паузами и слоем совместимости [`scripts/parser/pymax_compat.py`](../scripts/parser/pymax_compat.py).
+  - Шаблон конфигурации [`scripts/parser/config.sample.json`](../scripts/parser/config.sample.json) и зависимости [`scripts/parser/requirements.txt`](../scripts/parser/requirements.txt).
+- [x] **PHP-импортер и адаптация ядра:**
+  - Миграция БД [`migrations/29_parser_source_fields.sql`](../migrations/29_parser_source_fields.sql) и раннер [`scripts/migrate_29.php`](../scripts/migrate_29.php) (поля `source_type`, `source_channel`, `source_message_id` с уникальным индексом `uniq_source_msg`).
+  - Автономный обработчик [`scripts/import_parsed_ads.php`](../scripts/import_parsed_ads.php): дедупликация, очистка текста (`cleanParsedAdText()`), опциональная ИИ-фильтрация (`PARSER_AI_FILTER`), перезалив фото через `MaxApiClient::uploadFile()` и постановка в `list_message` или отправка админу.
+  - Корректная обработка постов парсера в [`func.lib.php`](../func.lib.php) (без фейковой ссылки `👤 Автор`) и [`list_post.php`](../list_post.php) (без ЛС-уведомления автору).
+- [x] **Автономное тестирование:**
+  - CLI-тест [`tests/test_parsed_ads_import.php`](../tests/test_parsed_ads_import.php).
