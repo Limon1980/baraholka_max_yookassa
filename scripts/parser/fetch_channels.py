@@ -172,9 +172,12 @@ def sanitize_filename_part(value: str) -> str:
 async def process_channels(config: dict) -> None:
     try:
         import pymax
+        from pymax_compat import patch_pymax_validation
     except ImportError as exc:
         logger.error("Не удалось импортировать pymax: %s", exc)
         sys.exit(1)
+
+    patch_pymax_validation()
 
     client_cls = getattr(pymax, "MaxClient", None) or getattr(pymax, "Client", None)
     if client_cls is None:

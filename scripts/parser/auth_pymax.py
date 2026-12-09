@@ -33,12 +33,15 @@ def resolve_path(raw_path: str) -> Path:
 async def run_auth() -> None:
     try:
         import pymax
+        from pymax_compat import patch_pymax_validation
     except ImportError as exc:
         print(
             f"[ERROR] Не удалось импортировать pymax ({exc}).\n"
             "Установите зависимости в venv: pip install -r scripts/parser/requirements.txt"
         )
         sys.exit(1)
+
+    patch_pymax_validation()
 
     client_cls = getattr(pymax, "MaxClient", None) or getattr(pymax, "Client", None)
     if client_cls is None:
