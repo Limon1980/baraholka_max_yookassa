@@ -178,6 +178,7 @@ async def fetch_channel_history(client: Any, channel_id: str, limit: int) -> lis
         if asyncio.iscoroutine(res):
             res = await res
         messages = list(res or [])
+        logger.info("Канал %s (%s): получено %d сообщений.", channel_id, method_name, len(messages))
         # Сортируем от старых к новым по времени публикации, если оно доступно
         messages.sort(key=lambda m: getattr(m, "time", None) or getattr(m, "created_at", None) or 0)
         return messages
@@ -230,112 +231,131 @@ async def process_channels(config: dict) -> None:
         client_kwargs["phone"] = phone
 
     client = client_cls(**client_kwargs)
+    done_event = asyncio.Event()
 
     @client.on_start()
     async def on_start(_client=None) -> None:
         logger.info("Подключение к MAX установлено. Начинаем опрос %d каналов.", len(channels))
-        async with aiohttp.ClientSession() as http_session:
-            for ch in channels:
-                channel_id = str(ch.get("id") or "").strip()
-                if not channel_id:
-                    continue
-
-                strip_patterns = list(ch.get("strip_patterns") or [])
-                ch_state = state["channels"].get(channel_id, {})
-                last_msg_id = str(ch_state.get("last_message_id") or "").strip()
-
-                try:
-                    messages = await fetch_channel_history(client, channel_id, limit=max_posts)
-                except Exception as exc:
-                    logger.error("Ошибка получения истории канала %s: %s", channel_id, exc)
-                    continue
-
-                # messages уже отсортированы от старых к новым
-                ordered_msgs = list(messages)
-                new_messages: list[Any] = []
-                found_cursor = not bool(last_msg_id)
-
-                for msg in ordered_msgs:
-                    mid = extract_message_id(msg)
-                    if not mid:
+        try:
+            async with aiohttp.ClientSession() as http_session:
+                for ch in channels:
+                    channel_id = str(ch.get("id") or "").strip()
+                    if not channel_id:
                         continue
-                    if not found_cursor:
-                        if mid == last_msg_id:
-                            found_cursor = True
+
+                    strip_patterns = list(ch.get("strip_patterns") or [])
+                    ch_state = state["channels"].get(channel_id, {})
+                    last_msg_id = str(ch_state.get("last_message_id") or "").strip()
+
+                    try:
+                        messages = await fetch_channel_history(client, channel_id, limit=max_posts)
+                    except Exception as exc:
+                        logger.exception("Ошибка получения истории канала %s: %s", channel_id, exc)
                         continue
-                    new_messages.append(msg)
 
-                if not found_cursor and last_msg_id:
-                    # Если старый курсор выпал из окна limit, берём текущую выборку, чтобы не застрять
-                    new_messages = ordered_msgs
+                    # messages уже отсортированы от старых к новым
+                    ordered_msgs = list(messages)
+                    new_messages: list[Any] = []
+                    found_cursor = not bool(last_msg_id)
 
-                if not new_messages:
-                    logger.info("Канал %s: новых сообщений нет.", channel_id)
-                    continue
+                    for msg in ordered_msgs:
+                        mid = extract_message_id(msg)
+                        if not mid:
+                            continue
+                        if not found_cursor:
+                            if mid == last_msg_id:
+                                found_cursor = True
+                            continue
+                        new_messages.append(msg)
 
-                safe_channel = sanitize_filename_part(channel_id)
-                processed_count = 0
+                    if not found_cursor and last_msg_id:
+                        # Если старый курсор выпал из окна limit, берём текущую выборку, чтобы не застрять
+                        new_messages = ordered_msgs
 
-                for msg in new_messages[:max_posts]:
-                    mid = extract_message_id(msg)
-                    text = extract_message_text(msg)
-                    photo_urls = extract_photo_urls(msg)
+                    if not new_messages:
+                        logger.info("Канал %s: новых сообщений нет (всего в выборке: %d).", channel_id, len(ordered_msgs))
+                        continue
 
-                    # Пропускаем пустые/сервисные сообщения без текста и фото
-                    if not text and not photo_urls:
+                    safe_channel = sanitize_filename_part(channel_id)
+                    processed_count = 0
+
+                    for msg in new_messages[:max_posts]:
+                        mid = extract_message_id(msg)
+                        text = extract_message_text(msg)
+                        photo_urls = extract_photo_urls(msg)
+
+                        # Пропускаем пустые/сервисные сообщения без текста и фото
+                        if not text and not photo_urls:
+                            state["channels"][channel_id] = {
+                                "last_message_id": mid,
+                                "updated_at": datetime.now().isoformat(timespec="seconds"),
+                            }
+                            save_state(state_path, state)
+                            continue
+
+                        downloaded_media: list[str] = []
+                        for idx, url in enumerate(photo_urls, start=1):
+                            if idx > 1 or processed_count > 0:
+                                await asyncio.sleep(random.uniform(delay_min, delay_max))
+                            ext = ".jpg"
+                            lower_url = url.lower().split("?")[0]
+                            for candidate in (".png", ".webp", ".jpeg", ".jpg"):
+                                if lower_url.endswith(candidate):
+                                    ext = candidate
+                                    break
+                            media_filename = f"{safe_channel}_{sanitize_filename_part(mid)}_{idx}{ext}"
+                            saved_path = await download_media_file(http_session, url, media_dir / media_filename)
+                            if saved_path is not None:
+                                downloaded_media.append(str(saved_path))
+
+                        payload = {
+                            "source_channel": channel_id,
+                            "source_message_id": mid,
+                            "published_at": extract_published_at(msg),
+                            "text": text,
+                            "strip_patterns": strip_patterns,
+                            "media_files": downloaded_media,
+                        }
+
+                        inbox_file = inbox_dir / f"{safe_channel}_{sanitize_filename_part(mid)}.json"
+                        tmp_inbox = inbox_file.with_suffix(".json.tmp")
+                        with tmp_inbox.open("w", encoding="utf-8") as fh:
+                            json.dump(payload, fh, ensure_ascii=False, indent=2)
+                        os.replace(tmp_inbox, inbox_file)
+
+                        # Обновляем state.json только после успешной записи JSON
                         state["channels"][channel_id] = {
                             "last_message_id": mid,
                             "updated_at": datetime.now().isoformat(timespec="seconds"),
                         }
                         save_state(state_path, state)
-                        continue
+                        processed_count += 1
+                        logger.info("Канал %s: сохранён пост %s (%d фото).", channel_id, mid, len(downloaded_media))
+        except Exception as exc:
+            logger.exception("Неожиданная ошибка при опросе каналов: %s", exc)
+        finally:
+            stop_method = getattr(client, "stop", None) or getattr(client, "close", None)
+            if callable(stop_method):
+                try:
+                    res = stop_method()
+                    if asyncio.iscoroutine(res):
+                        await res
+                except Exception:
+                    pass
+            done_event.set()
 
-                    downloaded_media: list[str] = []
-                    for idx, url in enumerate(photo_urls, start=1):
-                        if idx > 1 or processed_count > 0:
-                            await asyncio.sleep(random.uniform(delay_min, delay_max))
-                        ext = ".jpg"
-                        lower_url = url.lower().split("?")[0]
-                        for candidate in (".png", ".webp", ".jpeg", ".jpg"):
-                            if lower_url.endswith(candidate):
-                                ext = candidate
-                                break
-                        media_filename = f"{safe_channel}_{sanitize_filename_part(mid)}_{idx}{ext}"
-                        saved_path = await download_media_file(http_session, url, media_dir / media_filename)
-                        if saved_path is not None:
-                            downloaded_media.append(str(saved_path))
-
-                    payload = {
-                        "source_channel": channel_id,
-                        "source_message_id": mid,
-                        "published_at": extract_published_at(msg),
-                        "text": text,
-                        "strip_patterns": strip_patterns,
-                        "media_files": downloaded_media,
-                    }
-
-                    inbox_file = inbox_dir / f"{safe_channel}_{sanitize_filename_part(mid)}.json"
-                    tmp_inbox = inbox_file.with_suffix(".json.tmp")
-                    with tmp_inbox.open("w", encoding="utf-8") as fh:
-                        json.dump(payload, fh, ensure_ascii=False, indent=2)
-                    os.replace(tmp_inbox, inbox_file)
-
-                    # Обновляем state.json только после успешной записи JSON
-                    state["channels"][channel_id] = {
-                        "last_message_id": mid,
-                        "updated_at": datetime.now().isoformat(timespec="seconds"),
-                    }
-                    save_state(state_path, state)
-                    processed_count += 1
-                    logger.info("Канал %s: сохранён пост %s (%d фото).", channel_id, mid, len(downloaded_media))
-
-        stop_method = getattr(client, "stop", None) or getattr(client, "close", None)
-        if callable(stop_method):
-            res = stop_method()
-            if asyncio.iscoroutine(res):
-                await res
-
-    await client.start()
+    client_task = asyncio.create_task(client.start())
+    try:
+        await asyncio.wait_for(done_event.wait(), timeout=120)
+    except asyncio.TimeoutError:
+        logger.error("Таймаут ожидания завершения опроса каналов (120 сек).")
+    finally:
+        if not client_task.done():
+            client_task.cancel()
+            try:
+                await client_task
+            except asyncio.CancelledError:
+                pass
 
 
 if __name__ == "__main__":
