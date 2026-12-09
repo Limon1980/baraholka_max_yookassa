@@ -128,16 +128,29 @@ def extract_published_at(msg: Any) -> str:
 
 def extract_photo_urls(msg: Any) -> list[str]:
     urls: list[str] = []
-    target = _unwrap_forwarded_message(msg)
-    attaches = getattr(msg, "attaches", None) or getattr(msg, "attachments", None) or []
-    if not attaches and target is not msg:
-        attaches = getattr(target, "attaches", None) or getattr(target, "attachments", None) or []
-    if isinstance(msg, dict):
-        attaches = msg.get("attaches") or msg.get("attachments") or []
+    sources = [msg]
+    inner = _unwrap_forwarded_message(msg)
+    if inner is not msg:
+        sources.append(inner)
+    else:
+        link = getattr(msg, "link", None)
+        link_msg = getattr(link, "message", None) if link is not None else None
+        if link_msg is not None:
+            sources.append(link_msg)
+
+    attaches: list[Any] = []
+    for src in sources:
+        src_att = getattr(src, "attaches", None) or getattr(src, "attachments", None) or []
+        if isinstance(src, dict):
+            src_att = src.get("attaches") or src.get("attachments") or []
+        if src_att:
+            attaches.extend(src_att)
 
     for att in attaches:
-        att_type = getattr(att, "type", None) if not isinstance(att, dict) else att.get("type")
-        if att_type and str(att_type).lower() not in ("photo", "image"):
+        raw_type = getattr(att, "type", None) if not isinstance(att, dict) else att.get("type")
+        att_type = getattr(raw_type, "value", raw_type)
+        type_str = str(att_type).lower() if att_type is not None else ""
+        if type_str and "photo" not in type_str and "image" not in type_str:
             continue
         url = None
         if isinstance(att, dict):
@@ -348,6 +361,10 @@ async def process_channels(config: dict) -> None:
 
                         if skip_reason is not None:
                             logger.info("Канал %s: пропуск поста %s (%s).", channel_id, mid, skip_reason)
+                            if skip_reason == "нет фото" and processed_count == 0:
+                                raw_att = getattr(msg, "attaches", None)
+                                raw_link = getattr(msg, "link", None)
+                                logger.debug("DEBUG msg %s: attaches=%r, link=%r", mid, raw_att, raw_link)
                             state["channels"][channel_id] = {
                                 "last_message_id": mid,
                                 "updated_at": datetime.now().isoformat(timespec="seconds"),

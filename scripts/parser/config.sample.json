@@ -4,7 +4,7 @@
   "state_path": "../../cache/pymax_session/state.json",
   "inbox_dir": "../../cache/parser_inbox",
   "media_dir": "../../cache/parser_media",
-  "max_posts_per_run": 10,
+  "max_posts_per_run": 30,
   "delay_min_sec": 2,
   "delay_max_sec": 5,
   "channels": [
