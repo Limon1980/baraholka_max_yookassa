@@ -457,6 +457,18 @@ class MaxApiClient {
 
         $uploadRes = json_decode($uploadRaw, true);
         $finalToken = $uploadRes['token'] ?? $uploadToken;
+        if (empty($finalToken) && !empty($uploadRes['photos']) && is_array($uploadRes['photos'])) {
+            $firstPhoto = reset($uploadRes['photos']);
+            if (is_array($firstPhoto) && !empty($firstPhoto['token'])) {
+                $finalToken = $firstPhoto['token'];
+            }
+        }
+
+        if (empty($finalToken)) {
+            $errMsg = 'Token not found in upload response: ' . substr((string)$uploadRaw, 0, 300);
+            $this->logError($errMsg);
+            return ['ok' => false, 'token' => null, 'error' => $errMsg];
+        }
 
         return [
             'ok'    => true,
