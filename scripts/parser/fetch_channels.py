@@ -212,7 +212,7 @@ async def process_channels(config: dict) -> None:
     client = client_cls(**client_kwargs)
 
     @client.on_start()
-    async def on_start() -> None:
+    async def on_start(_client=None) -> None:
         logger.info("Подключение к MAX установлено. Начинаем опрос %d каналов.", len(channels))
         async with aiohttp.ClientSession() as http_session:
             for ch in channels:

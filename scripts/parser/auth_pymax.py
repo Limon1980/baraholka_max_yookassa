@@ -67,7 +67,7 @@ async def run_auth() -> None:
     client = client_cls(**client_kwargs)
 
     @client.on_start()
-    async def on_start() -> None:
+    async def on_start(_client=None) -> None:
         print("[OK] Авторизация в MAX успешно выполнена! Сессия сохранена.")
         # Останавливаем клиент после успешной авторизации
         stop_method = getattr(client, "stop", None) or getattr(client, "close", None)
