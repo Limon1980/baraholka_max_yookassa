@@ -65,13 +65,13 @@ def save_state(state_path: Path, state: dict) -> None:
 
 
 def extract_message_id(msg: Any) -> str:
-    for attr in ("id", "message_id", "mid"):
+    for attr in ("id", "message_id", "mid", "cid", "seq", "time"):
         val = getattr(msg, attr, None)
         if val is not None and str(val).strip() != "":
             return str(val).strip()
     if isinstance(msg, dict):
-        for key in ("id", "message_id", "mid"):
-            if msg.get(key) is not None:
+        for key in ("id", "message_id", "mid", "cid", "seq", "time"):
+            if msg.get(key) is not None and str(msg.get(key)).strip() != "":
                 return str(msg[key]).strip()
     return ""
 
@@ -273,7 +273,15 @@ async def process_channels(config: dict) -> None:
                         new_messages = ordered_msgs
 
                     if not new_messages:
-                        logger.info("Канал %s: новых сообщений нет (всего в выборке: %d).", channel_id, len(ordered_msgs))
+                        logger.info(
+                            "Канал %s: новых сообщений нет (всего в выборке: %d, last_msg_id=%r).",
+                            channel_id,
+                            len(ordered_msgs),
+                            last_msg_id,
+                        )
+                        if ordered_msgs and not last_msg_id:
+                            sample = ordered_msgs[0]
+                            logger.info("Пример структуры сообщения: type=%s, repr=%s", type(sample).__name__, repr(sample)[:300])
                         continue
 
                     safe_channel = sanitize_filename_part(channel_id)
