@@ -7,6 +7,7 @@
 """
 
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -155,14 +156,33 @@ async def fetch_channel_history(client: Any, channel_id: str, limit: int) -> lis
     """
     Универсальная обёртка получения истории канала из PyMax.
     """
-    for method_name in ("get_history", "fetch_history", "get_messages", "get_chat_history"):
+    target_chat_id: Any = channel_id
+    if channel_id.lstrip("-").isdigit():
+        target_chat_id = int(channel_id)
+
+    for method_name in ("fetch_history", "get_history", "get_messages", "get_chat_history"):
         method = getattr(client, method_name, None)
-        if callable(method):
-            res = method(channel_id, limit=limit)
-            if asyncio.iscoroutine(res):
-                res = await res
-            return list(res or [])
-    raise RuntimeError("В клиенте PyMax не найден метод получения истории канала (get_history/get_messages).")
+        if not callable(method):
+            continue
+
+        params = inspect.signature(method).parameters
+        kwargs: dict[str, Any] = {}
+        if "backward" in params:
+            kwargs["backward"] = limit
+        elif "limit" in params:
+            kwargs["limit"] = limit
+        elif "count" in params:
+            kwargs["count"] = limit
+
+        res = method(target_chat_id, **kwargs)
+        if asyncio.iscoroutine(res):
+            res = await res
+        messages = list(res or [])
+        # Сортируем от старых к новым по времени публикации, если оно доступно
+        messages.sort(key=lambda m: getattr(m, "time", None) or getattr(m, "created_at", None) or 0)
+        return messages
+
+    raise RuntimeError("В клиенте PyMax не найден метод получения истории канала (fetch_history/get_history).")
 
 
 def sanitize_filename_part(value: str) -> str:
@@ -230,8 +250,8 @@ async def process_channels(config: dict) -> None:
                     logger.error("Ошибка получения истории канала %s: %s", channel_id, exc)
                     continue
 
-                # Сортируем от старых к новым, чтобы курсор шёл вперёд последовательно
-                ordered_msgs = list(reversed(messages))
+                # messages уже отсортированы от старых к новым
+                ordered_msgs = list(messages)
                 new_messages: list[Any] = []
                 found_cursor = not bool(last_msg_id)
 
