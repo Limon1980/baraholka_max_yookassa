@@ -32,12 +32,17 @@ def resolve_path(raw_path: str) -> Path:
 
 async def run_auth() -> None:
     try:
-        from pymax import MaxClient
-    except ImportError:
+        import pymax
+    except ImportError as exc:
         print(
-            "[ERROR] Библиотека maxapi-python (pymax) не установлена.\n"
-            "Установите её в venv: pip install -r scripts/parser/requirements.txt"
+            f"[ERROR] Не удалось импортировать pymax ({exc}).\n"
+            "Установите зависимости в venv: pip install -r scripts/parser/requirements.txt"
         )
+        sys.exit(1)
+
+    client_cls = getattr(pymax, "MaxClient", None) or getattr(pymax, "Client", None)
+    if client_cls is None:
+        print(f"[ERROR] В модуле pymax не найден класс MaxClient или Client. Доступно: {dir(pymax)}")
         sys.exit(1)
 
     config = load_config()
@@ -56,7 +61,7 @@ async def run_auth() -> None:
     if phone:
         client_kwargs["phone"] = phone
 
-    client = MaxClient(**client_kwargs)
+    client = client_cls(**client_kwargs)
 
     @client.on_start()
     async def on_start() -> None:

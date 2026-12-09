@@ -171,9 +171,14 @@ def sanitize_filename_part(value: str) -> str:
 
 async def process_channels(config: dict) -> None:
     try:
-        from pymax import MaxClient
-    except ImportError:
-        logger.error("Библиотека maxapi-python (pymax) не установлена.")
+        import pymax
+    except ImportError as exc:
+        logger.error("Не удалось импортировать pymax: %s", exc)
+        sys.exit(1)
+
+    client_cls = getattr(pymax, "MaxClient", None) or getattr(pymax, "Client", None)
+    if client_cls is None:
+        logger.error("В модуле pymax не найден класс MaxClient или Client. Доступно: %s", dir(pymax))
         sys.exit(1)
 
     session_file = resolve_path(config.get("session_path", "../../cache/pymax_session/userbot.sqlite"))
@@ -201,7 +206,7 @@ async def process_channels(config: dict) -> None:
     if phone:
         client_kwargs["phone"] = phone
 
-    client = MaxClient(**client_kwargs)
+    client = client_cls(**client_kwargs)
 
     @client.on_start()
     async def on_start() -> None:
