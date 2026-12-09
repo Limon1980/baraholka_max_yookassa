@@ -182,17 +182,20 @@ function formatChannelPost(array $adInfo): string {
     // Нормализуем телефон в самом тексте объявления
     $formattedText = cat_phone($rawText);
 
-    // Ссылка на профиль автора в MAX
-    $authorUrl = getMaxUserLink($adInfo);
-    $authorLine = '👤 <a href="' . htmlspecialchars($authorUrl, ENT_QUOTES, 'UTF-8') . '">Автор</a>';
+    // Ссылка на профиль автора в MAX (для постов из парсера не выводится)
+    $isParser = (($adInfo['source_type'] ?? 'bot') === 'parser') || ((string)($adInfo['chat_id'] ?? '') === 'parser');
 
     $contactsBlock = [];
     // Добавляем контакт снизу ТОЛЬКО если в тексте объявления номера не было
     if (!$hasPhoneInText && !empty($phone)) {
         $contactsBlock[] = "📞 Контакт: " . format_phone_pretty($phone);
     }
-    // Добавляем строку автора
-    $contactsBlock[] = $authorLine;
+    // Добавляем строку автора (только для реальных пользователей бота)
+    if (!$isParser) {
+        $authorUrl = getMaxUserLink($adInfo);
+        $authorLine = '👤 <a href="' . htmlspecialchars($authorUrl, ENT_QUOTES, 'UTF-8') . '">Автор</a>';
+        $contactsBlock[] = $authorLine;
+    }
 
     $output = $formattedText;
     if (!empty($contactsBlock)) {
@@ -206,6 +209,52 @@ function formatChannelPost(array $adInfo): string {
     $output .= "\n\n📢 <a href=\"{$channelUrl}\">@{$channelName}</a>";
 
     return $output;
+}
+
+/**
+ * Очистка текста спарсенного объявления от ссылок на канал-донор, лишних переносов
+ * и аккуратная обрезка до PARSER_MAX_TEXT_LEN по границе слова/строки.
+ */
+function cleanParsedAdText(string $text, array $stripPatterns = []): string {
+    $cleaned = str_replace(["\r\n", "\r"], "\n", $text);
+
+    // Удаляем заданные паттерны (чужие @username, ссылки на донорский канал и т.п.)
+    foreach ($stripPatterns as $pattern) {
+        $pattern = trim((string)$pattern);
+        if ($pattern === '') {
+            continue;
+        }
+        $cleaned = str_ireplace($pattern, '', $cleaned);
+    }
+
+    // Удаляем лишние пробелы в строках и схлопываем более 2 пустых строк подряд
+    $lines = explode("\n", $cleaned);
+    $lines = array_map(static fn(string $line): string => trim(preg_replace('/[ \t]+/u', ' ', $line) ?? $line), $lines);
+    $cleaned = implode("\n", $lines);
+    $cleaned = preg_replace("/\n{3,}/u", "\n\n", $cleaned) ?? $cleaned;
+    $cleaned = trim($cleaned);
+
+    if ($cleaned === '') {
+        return '';
+    }
+
+    $maxLen = defined('PARSER_MAX_TEXT_LEN') ? max(50, (int)PARSER_MAX_TEXT_LEN) : 970;
+    if (mb_strlen($cleaned, 'UTF-8') <= $maxLen) {
+        return $cleaned;
+    }
+
+    // Аккуратная обрезка по границе слова или строки
+    $limit = max(1, $maxLen - 3);
+    $slice = mb_substr($cleaned, 0, $limit, 'UTF-8');
+    $lastSpace = mb_strrpos($slice, ' ', 0, 'UTF-8');
+    $lastNewline = mb_strrpos($slice, "\n", 0, 'UTF-8');
+    $breakPos = max($lastSpace !== false ? $lastSpace : 0, $lastNewline !== false ? $lastNewline : 0);
+
+    if ($breakPos > (int)($limit * 0.6)) {
+        $slice = mb_substr($slice, 0, $breakPos, 'UTF-8');
+    }
+
+    return rtrim($slice, " \t\n\r.,;:-") . '...';
 }
 
 /**

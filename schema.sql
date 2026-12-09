@@ -8,6 +8,9 @@ USE `max_bd_baraholka`;
 CREATE TABLE IF NOT EXISTS `base_baraholka` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `chat_id` VARCHAR(64) NOT NULL COMMENT 'ID пользователя в мессенджере MAX',
+    `source_type` VARCHAR(32) NOT NULL DEFAULT 'bot' COMMENT 'Источник объявления: bot, parser',
+    `source_channel` VARCHAR(128) DEFAULT NULL COMMENT 'ID или username донорского канала',
+    `source_message_id` VARCHAR(128) DEFAULT NULL COMMENT 'ID сообщения в донорском канале',
     `username` VARCHAR(255) DEFAULT NULL COMMENT 'Никнейм пользователя в MAX',
     `firstname` VARCHAR(255) DEFAULT NULL COMMENT 'Имя пользователя',
     `lastname` VARCHAR(255) DEFAULT NULL COMMENT 'Фамилия пользователя',
@@ -44,7 +47,8 @@ CREATE TABLE IF NOT EXISTS `base_baraholka` (
     INDEX `idx_pin_status` (`pin_status`),
     INDEX `idx_pin_reserved` (`pin_reserved_at`),
     INDEX `idx_pin_until` (`pin_until`),
-    INDEX `idx_mcp_payment` (`mcp_payment_id`)
+    INDEX `idx_mcp_payment` (`mcp_payment_id`),
+    UNIQUE KEY `uniq_source_msg` (`source_channel`, `source_message_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 2. Буфер пользователей и состояний (Реестр аудитории для рассылок + FSM)

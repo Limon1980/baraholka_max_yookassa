@@ -12,6 +12,11 @@ config/moderation_words.php
 .env
 .env.*
 config.local.php
+scripts/parser/config.json
+cache/pymax_session/
+*.session
+*.sqlite
+*.sqlite3
 
 # Инструкции и рабочие файлы AI-агентов (локально, не для публичного GitHub)
 GEMINI.md

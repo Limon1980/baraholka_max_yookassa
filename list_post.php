@@ -101,10 +101,12 @@ try {
     }
     $db->removeFromQueue($postId);
 
-    // 6. Уведомление автору
-    $authorChatId = $adInfo['chat_id'];
-    $authorMsg = "🎉 <b>Ваше объявление #{$postId} опубликовано в канале барахолки!</b>";
-    $maxClient->sendMessage((string)$authorChatId, $authorMsg);
+    // 6. Уведомление автору (не отправляем для постов из парсера)
+    $authorChatId = (string)($adInfo['chat_id'] ?? '');
+    if (($adInfo['source_type'] ?? 'bot') !== 'parser' && $authorChatId !== 'parser' && $authorChatId !== '') {
+        $authorMsg = "🎉 <b>Ваше объявление #{$postId} опубликовано в канале барахолки!</b>";
+        $maxClient->sendMessage($authorChatId, $authorMsg);
+    }
 
     // 7. Редактирование карточки в чате администратора
     $adminMid = $db->getAdminCardMessageId($postId);

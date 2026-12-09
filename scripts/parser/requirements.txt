@@ -1,0 +1,8 @@
+# Зависимости Python-коллектора донорских каналов MAX
+# Установка в серверном виртуальном окружении (venv):
+#   python3 -m venv venv
+#   source venv/bin/activate
+#   pip install -r scripts/parser/requirements.txt
+
+maxapi-python>=0.1.0
+aiohttp>=3.9.0

@@ -95,3 +95,9 @@ const OPENROUTER_PIN_MODEL      = 'google/gemini-3.5-flash-lite';
 const PIN_TARIFF_6H_PRICE       = 100.00; // Закреп на 6 часов
 const PIN_TARIFF_12H_PRICE      = 180.00; // Закреп на 12 часов
 const PIN_TARIFF_24H_PRICE      = 300.00; // Закреп на 24 часа
+
+// === Парсер донорских каналов MAX ===
+const PARSER_ENABLED        = false; // Включение PHP-импортера спарсенных объявлений
+const PARSER_AUTO_QUEUE     = true;  // true — сразу в очередь list_message; false — на модерацию админу
+const PARSER_AI_FILTER      = true;  // Проверять спарсенные посты через ИИ (отсев рекламы, новостей, запрещёнки)
+const PARSER_MAX_TEXT_LEN   = 970;   // Максимальная длина текста объявления

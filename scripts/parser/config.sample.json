@@ -1,0 +1,21 @@
+{
+  "phone": "",
+  "session_path": "../../cache/pymax_session/userbot.sqlite",
+  "state_path": "../../cache/pymax_session/state.json",
+  "inbox_dir": "../../cache/parser_inbox",
+  "media_dir": "../../cache/parser_media",
+  "max_posts_per_run": 10,
+  "delay_min_sec": 2,
+  "delay_max_sec": 5,
+  "channels": [
+    {
+      "id": "donor_channel_username_or_id",
+      "title": "Донорская барахолка",
+      "enabled": true,
+      "strip_patterns": [
+        "@donor_channel",
+        "https://max.ru/donor_channel"
+      ]
+    }
+  ]
+}

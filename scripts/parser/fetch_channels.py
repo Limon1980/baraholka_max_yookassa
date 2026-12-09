@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""
+Автономный коллектор постов из публичных донорских каналов MAX (PyMax).
+Забирает только новые сообщения (новее last_message_id из state.json),
+скачивает изображения в media_dir с антибан-паузой и сохраняет JSON-файлы в inbox_dir
+для последующей обработки PHP-импортером scripts/import_parsed_ads.php.
+"""
+
+import asyncio
+import json
+import logging
+import os
+import random
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+import aiohttp
+
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_FILE = BASE_DIR / "config.json"
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+)
+logger = logging.getLogger("fetch_channels")
+
+
+def load_config() -> dict:
+    if not CONFIG_FILE.exists():
+        logger.error("Файл %s не найден. Скопируйте config.sample.json в config.json.", CONFIG_FILE)
+        sys.exit(1)
+
+    with CONFIG_FILE.open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def resolve_path(raw_path: str) -> Path:
+    path = Path(raw_path)
+    return path if path.is_absolute() else (BASE_DIR / path).resolve()
+
+
+def load_state(state_path: Path) -> dict:
+    if not state_path.exists():
+        return {"channels": {}}
+    try:
+        with state_path.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+            if isinstance(data, dict) and isinstance(data.get("channels"), dict):
+                return data
+    except Exception as exc:
+        logger.warning("Не удалось прочитать state.json (%s), создаём новый.", exc)
+    return {"channels": {}}
+
+
+def save_state(state_path: Path, state: dict) -> None:
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = state_path.with_suffix(".json.tmp")
+    with tmp_path.open("w", encoding="utf-8") as fh:
+        json.dump(state, fh, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, state_path)
+
+
+def extract_message_id(msg: Any) -> str:
+    for attr in ("id", "message_id", "mid"):
+        val = getattr(msg, attr, None)
+        if val is not None and str(val).strip() != "":
+            return str(val).strip()
+    if isinstance(msg, dict):
+        for key in ("id", "message_id", "mid"):
+            if msg.get(key) is not None:
+                return str(msg[key]).strip()
+    return ""
+
+
+def extract_message_text(msg: Any) -> str:
+    for attr in ("text", "caption", "body"):
+        val = getattr(msg, attr, None)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    if isinstance(msg, dict):
+        for key in ("text", "caption", "body"):
+            val = msg.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return ""
+
+
+def extract_published_at(msg: Any) -> str:
+    raw_ts = getattr(msg, "time", None) or getattr(msg, "created_at", None) or getattr(msg, "date", None)
+    if isinstance(msg, dict):
+        raw_ts = msg.get("time") or msg.get("created_at") or msg.get("date")
+
+    if isinstance(raw_ts, datetime):
+        return raw_ts.isoformat()
+    if isinstance(raw_ts, (int, float)) and raw_ts > 0:
+        # Поддержка миллисекундных timestamp
+        ts_sec = raw_ts / 1000.0 if raw_ts > 1e12 else float(raw_ts)
+        return datetime.fromtimestamp(ts_sec, tz=timezone.utc).astimezone().isoformat(timespec="seconds")
+    if isinstance(raw_ts, str) and raw_ts.strip():
+        return raw_ts.strip()
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def extract_photo_urls(msg: Any) -> list[str]:
+    urls: list[str] = []
+    attaches = getattr(msg, "attaches", None) or getattr(msg, "attachments", None) or []
+    if isinstance(msg, dict):
+        attaches = msg.get("attaches") or msg.get("attachments") or []
+
+    for att in attaches:
+        att_type = getattr(att, "type", None) if not isinstance(att, dict) else att.get("type")
+        if att_type and str(att_type).lower() not in ("photo", "image"):
+            continue
+        url = None
+        if isinstance(att, dict):
+            url = att.get("url") or att.get("base_url") or (att.get("payload") or {}).get("url")
+        else:
+            url = getattr(att, "url", None) or getattr(att, "base_url", None)
+            if not url:
+                payload = getattr(att, "payload", None)
+                if isinstance(payload, dict):
+                    url = payload.get("url")
+                elif payload is not None:
+                    url = getattr(payload, "url", None)
+        if isinstance(url, str) and url.startswith(("http://", "https://")):
+            urls.append(url)
+    return urls
+
+
+async def download_media_file(
+    session: aiohttp.ClientSession,
+    url: str,
+    target_path: Path,
+) -> Optional[Path]:
+    try:
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as resp:
+            if resp.status != 200:
+                logger.warning("Ошибка скачивания %s: HTTP %s", url, resp.status)
+                return None
+            content = await resp.read()
+            if not content:
+                return None
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_bytes(content)
+            return target_path
+    except Exception as exc:
+        logger.warning("Исключение при скачивании медиа %s: %s", url, exc)
+        return None
+
+
+async def fetch_channel_history(client: Any, channel_id: str, limit: int) -> list[Any]:
+    """
+    Универсальная обёртка получения истории канала из PyMax.
+    """
+    for method_name in ("get_history", "fetch_history", "get_messages", "get_chat_history"):
+        method = getattr(client, method_name, None)
+        if callable(method):
+            res = method(channel_id, limit=limit)
+            if asyncio.iscoroutine(res):
+                res = await res
+            return list(res or [])
+    raise RuntimeError("В клиенте PyMax не найден метод получения истории канала (get_history/get_messages).")
+
+
+def sanitize_filename_part(value: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in value).strip("_") or "item"
+
+
+async def process_channels(config: dict) -> None:
+    try:
+        from pymax import MaxClient
+    except ImportError:
+        logger.error("Библиотека maxapi-python (pymax) не установлена.")
+        sys.exit(1)
+
+    session_file = resolve_path(config.get("session_path", "../../cache/pymax_session/userbot.sqlite"))
+    state_path = resolve_path(config.get("state_path", "../../cache/pymax_session/state.json"))
+    inbox_dir = resolve_path(config.get("inbox_dir", "../../cache/parser_inbox"))
+    media_dir = resolve_path(config.get("media_dir", "../../cache/parser_media"))
+
+    inbox_dir.mkdir(parents=True, exist_ok=True)
+    media_dir.mkdir(parents=True, exist_ok=True)
+
+    max_posts = max(1, int(config.get("max_posts_per_run", 10)))
+    delay_min = float(config.get("delay_min_sec", 2))
+    delay_max = max(delay_min, float(config.get("delay_max_sec", 5)))
+
+    channels = [ch for ch in config.get("channels", []) if ch.get("enabled", True)]
+    if not channels:
+        logger.info("Нет активных каналов в config.json.")
+        return
+
+    state = load_state(state_path)
+    work_dir = session_file.parent
+
+    client_kwargs: dict[str, Any] = {"work_dir": str(work_dir)}
+    phone = str(config.get("phone") or "").strip()
+    if phone:
+        client_kwargs["phone"] = phone
+
+    client = MaxClient(**client_kwargs)
+
+    @client.on_start()
+    async def on_start() -> None:
+        logger.info("Подключение к MAX установлено. Начинаем опрос %d каналов.", len(channels))
+        async with aiohttp.ClientSession() as http_session:
+            for ch in channels:
+                channel_id = str(ch.get("id") or "").strip()
+                if not channel_id:
+                    continue
+
+                strip_patterns = list(ch.get("strip_patterns") or [])
+                ch_state = state["channels"].get(channel_id, {})
+                last_msg_id = str(ch_state.get("last_message_id") or "").strip()
+
+                try:
+                    messages = await fetch_channel_history(client, channel_id, limit=max_posts)
+                except Exception as exc:
+                    logger.error("Ошибка получения истории канала %s: %s", channel_id, exc)
+                    continue
+
+                # Сортируем от старых к новым, чтобы курсор шёл вперёд последовательно
+                ordered_msgs = list(reversed(messages))
+                new_messages: list[Any] = []
+                found_cursor = not bool(last_msg_id)
+
+                for msg in ordered_msgs:
+                    mid = extract_message_id(msg)
+                    if not mid:
+                        continue
+                    if not found_cursor:
+                        if mid == last_msg_id:
+                            found_cursor = True
+                        continue
+                    new_messages.append(msg)
+
+                if not found_cursor and last_msg_id:
+                    # Если старый курсор выпал из окна limit, берём текущую выборку, чтобы не застрять
+                    new_messages = ordered_msgs
+
+                if not new_messages:
+                    logger.info("Канал %s: новых сообщений нет.", channel_id)
+                    continue
+
+                safe_channel = sanitize_filename_part(channel_id)
+                processed_count = 0
+
+                for msg in new_messages[:max_posts]:
+                    mid = extract_message_id(msg)
+                    text = extract_message_text(msg)
+                    photo_urls = extract_photo_urls(msg)
+
+                    # Пропускаем пустые/сервисные сообщения без текста и фото
+                    if not text and not photo_urls:
+                        state["channels"][channel_id] = {
+                            "last_message_id": mid,
+                            "updated_at": datetime.now().isoformat(timespec="seconds"),
+                        }
+                        save_state(state_path, state)
+                        continue
+
+                    downloaded_media: list[str] = []
+                    for idx, url in enumerate(photo_urls, start=1):
+                        if idx > 1 or processed_count > 0:
+                            await asyncio.sleep(random.uniform(delay_min, delay_max))
+                        ext = ".jpg"
+                        lower_url = url.lower().split("?")[0]
+                        for candidate in (".png", ".webp", ".jpeg", ".jpg"):
+                            if lower_url.endswith(candidate):
+                                ext = candidate
+                                break
+                        media_filename = f"{safe_channel}_{sanitize_filename_part(mid)}_{idx}{ext}"
+                        saved_path = await download_media_file(http_session, url, media_dir / media_filename)
+                        if saved_path is not None:
+                            downloaded_media.append(str(saved_path))
+
+                    payload = {
+                        "source_channel": channel_id,
+                        "source_message_id": mid,
+                        "published_at": extract_published_at(msg),
+                        "text": text,
+                        "strip_patterns": strip_patterns,
+                        "media_files": downloaded_media,
+                    }
+
+                    inbox_file = inbox_dir / f"{safe_channel}_{sanitize_filename_part(mid)}.json"
+                    tmp_inbox = inbox_file.with_suffix(".json.tmp")
+                    with tmp_inbox.open("w", encoding="utf-8") as fh:
+                        json.dump(payload, fh, ensure_ascii=False, indent=2)
+                    os.replace(tmp_inbox, inbox_file)
+
+                    # Обновляем state.json только после успешной записи JSON
+                    state["channels"][channel_id] = {
+                        "last_message_id": mid,
+                        "updated_at": datetime.now().isoformat(timespec="seconds"),
+                    }
+                    save_state(state_path, state)
+                    processed_count += 1
+                    logger.info("Канал %s: сохранён пост %s (%d фото).", channel_id, mid, len(downloaded_media))
+
+        stop_method = getattr(client, "stop", None) or getattr(client, "close", None)
+        if callable(stop_method):
+            res = stop_method()
+            if asyncio.iscoroutine(res):
+                await res
+
+    await client.start()
+
+
+if __name__ == "__main__":
+    cfg = load_config()
+    asyncio.run(process_channels(cfg))

@@ -253,6 +253,49 @@ class Db {
     }
 
     /**
+     * Проверка существования спарсенного сообщения в base_baraholka (защита от дублей)
+     */
+    public function isParsedMessageExists(string $sourceChannel, string $sourceMessageId): bool {
+        if ($sourceChannel === '' || $sourceMessageId === '') {
+            return false;
+        }
+        $res = $this->query(
+            "SELECT id FROM base_baraholka WHERE source_channel = :channel AND source_message_id = :mid LIMIT 1",
+            [
+                ':channel' => $sourceChannel,
+                ':mid'     => $sourceMessageId,
+            ]
+        );
+        return !empty($res);
+    }
+
+    /**
+     * Создание объявления, импортированного из донорского канала парсером
+     *
+     * @param array $data [source_channel, source_message_id, phone, text, moder]
+     * @return int ID созданной записи или 0 при ошибке
+     */
+    public function createParsedAd(array $data): int {
+        $sql = "INSERT INTO base_baraholka
+                (chat_id, source_type, source_channel, source_message_id, username, firstname, lastname, phone, text, moder, post, date, pay_type, pay_comment, pay_status)
+                VALUES
+                ('parser', 'parser', :source_channel, :source_message_id, '', 'Канал-донор', '', :phone, :text, :moder, 0, NOW(), 'free', NULL, 0)";
+
+        $params = [
+            ':source_channel'    => (string)($data['source_channel'] ?? ''),
+            ':source_message_id' => (string)($data['source_message_id'] ?? ''),
+            ':phone'             => (string)($data['phone'] ?? ''),
+            ':text'              => (string)($data['text'] ?? ''),
+            ':moder'             => (int)($data['moder'] ?? 0),
+        ];
+
+        if ($this->execute($sql, $params)) {
+            return (int)$this->lastInsertId();
+        }
+        return 0;
+    }
+
+    /**
      * Удаление объявления и связанных фото
      */
     public function deleteAd(int $id): void {
