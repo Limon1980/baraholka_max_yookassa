@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import random
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -76,16 +77,36 @@ def extract_message_id(msg: Any) -> str:
     return ""
 
 
-def extract_message_text(msg: Any) -> str:
-    for attr in ("text", "caption", "body"):
-        val = getattr(msg, attr, None)
-        if isinstance(val, str) and val.strip():
-            return val.strip()
+def _unwrap_forwarded_message(msg: Any) -> Any:
+    """Если сообщение пересланное и имеет вложенный link.message — возвращает его при отсутствии своего контента."""
+    own_text = getattr(msg, "text", None) or getattr(msg, "caption", None) or ""
+    own_att = getattr(msg, "attaches", None) or getattr(msg, "attachments", None) or []
+    if (isinstance(own_text, str) and own_text.strip()) or own_att:
+        return msg
+    link = getattr(msg, "link", None)
+    if link is not None:
+        inner = getattr(link, "message", None)
+        if inner is not None:
+            return inner
     if isinstance(msg, dict):
-        for key in ("text", "caption", "body"):
-            val = msg.get(key)
+        inner = (msg.get("link") or {}).get("message")
+        if inner is not None:
+            return inner
+    return msg
+
+
+def extract_message_text(msg: Any) -> str:
+    target = _unwrap_forwarded_message(msg)
+    for source in (msg, target):
+        for attr in ("text", "caption", "body"):
+            val = getattr(source, attr, None)
             if isinstance(val, str) and val.strip():
                 return val.strip()
+        if isinstance(source, dict):
+            for key in ("text", "caption", "body"):
+                val = source.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
     return ""
 
 
@@ -107,7 +128,10 @@ def extract_published_at(msg: Any) -> str:
 
 def extract_photo_urls(msg: Any) -> list[str]:
     urls: list[str] = []
+    target = _unwrap_forwarded_message(msg)
     attaches = getattr(msg, "attaches", None) or getattr(msg, "attachments", None) or []
+    if not attaches and target is not msg:
+        attaches = getattr(target, "attaches", None) or getattr(target, "attachments", None) or []
     if isinstance(msg, dict):
         attaches = msg.get("attaches") or msg.get("attachments") or []
 
@@ -117,9 +141,9 @@ def extract_photo_urls(msg: Any) -> list[str]:
             continue
         url = None
         if isinstance(att, dict):
-            url = att.get("url") or att.get("base_url") or (att.get("payload") or {}).get("url")
+            url = att.get("base_url") or att.get("url") or att.get("photo_url") or (att.get("payload") or {}).get("url")
         else:
-            url = getattr(att, "url", None) or getattr(att, "base_url", None)
+            url = getattr(att, "base_url", None) or getattr(att, "url", None) or getattr(att, "photo_url", None)
             if not url:
                 payload = getattr(att, "payload", None)
                 if isinstance(payload, dict):
@@ -129,6 +153,24 @@ def extract_photo_urls(msg: Any) -> list[str]:
         if isinstance(url, str) and url.startswith(("http://", "https://")):
             urls.append(url)
     return urls
+
+
+def _strip_patterns_preview(text: str, strip_patterns: list[str]) -> str:
+    cleaned = text
+    for pattern in strip_patterns:
+        pat = str(pattern or "").strip()
+        if pat:
+            cleaned = re.sub(re.escape(pat), "", cleaned, flags=re.IGNORECASE)
+    return cleaned.strip()
+
+
+def has_external_links(text: str) -> bool:
+    return bool(re.search(r"(https?://|www\.|(?:t\.me|max\.ru|vk\.com|wa\.me|ok\.ru|clck\.ru)/)", text, flags=re.IGNORECASE))
+
+
+def has_phone_number(text: str) -> bool:
+    # Ищем российский номер телефона (10-11 цифр с допустимыми разделителями)
+    return bool(re.search(r"(?:\+?7|8)[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}|\b9\d{9}\b", text))
 
 
 async def download_media_file(
@@ -291,9 +333,21 @@ async def process_channels(config: dict) -> None:
                         mid = extract_message_id(msg)
                         text = extract_message_text(msg)
                         photo_urls = extract_photo_urls(msg)
+                        cleaned_preview = _strip_patterns_preview(text, strip_patterns)
 
-                        # Пропускаем пустые/сервисные сообщения без текста и фото
-                        if not text and not photo_urls:
+                        # Берём только посты с фото, телефоном и без ссылок
+                        skip_reason = None
+                        if not photo_urls:
+                            skip_reason = "нет фото"
+                        elif not cleaned_preview:
+                            skip_reason = "нет текста"
+                        elif has_external_links(cleaned_preview):
+                            skip_reason = "содержит ссылку"
+                        elif not has_phone_number(cleaned_preview):
+                            skip_reason = "нет номера телефона"
+
+                        if skip_reason is not None:
+                            logger.info("Канал %s: пропуск поста %s (%s).", channel_id, mid, skip_reason)
                             state["channels"][channel_id] = {
                                 "last_message_id": mid,
                                 "updated_at": datetime.now().isoformat(timespec="seconds"),

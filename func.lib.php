@@ -258,6 +258,19 @@ function cleanParsedAdText(string $text, array $stripPatterns = []): string {
 }
 
 /**
+ * Проверяет наличие внешних ссылок в очищенном тексте объявления.
+ */
+function hasExternalLinks(string $text): bool {
+    if (trim($text) === '') {
+        return false;
+    }
+    return (bool)preg_match(
+        '/(https?:\/\/|www\.|(?:t\.me|max\.ru|vk\.com|wa\.me|ok\.ru|clck\.ru)\/)/iu',
+        $text
+    );
+}
+
+/**
  * Форматирование сообщения для отправки на модерацию администратору
  */
 function formatAdminPost(array $adInfo, int $photoCount = 0): string {

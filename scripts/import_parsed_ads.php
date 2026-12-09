@@ -167,13 +167,29 @@ try {
 
         // Очистка текста
         $cleanText = cleanParsedAdText($rawText, $stripPatterns);
-        if ($cleanText === '' && empty($mediaFiles)) {
-            maxLog("[PARSER_SKIP] Пустой пост {$sourceChannel}/{$sourceMessageId}", 'parser.log');
+        if ($cleanText === '' || empty($mediaFiles)) {
+            maxLog("[PARSER_SKIP] Пост {$sourceChannel}/{$sourceMessageId} без текста или фото", 'parser.log');
+            cleanupMediaFiles($mediaFiles, $parserDir);
             @unlink($jsonFile);
             continue;
         }
 
+        // Пропускаем посты со ссылками
+        if (hasExternalLinks($cleanText)) {
+            maxLog("[PARSER_SKIP] Пост {$sourceChannel}/{$sourceMessageId} содержит ссылку", 'parser.log');
+            cleanupMediaFiles($mediaFiles, $parserDir);
+            @unlink($jsonFile);
+            continue;
+        }
+
+        // Пропускаем посты без номера телефона
         $phone = get_phone($cleanText) ?? '';
+        if ($phone === '') {
+            maxLog("[PARSER_SKIP] Пост {$sourceChannel}/{$sourceMessageId} без номера телефона", 'parser.log');
+            cleanupMediaFiles($mediaFiles, $parserDir);
+            @unlink($jsonFile);
+            continue;
+        }
 
         // Фильтрация через ИИ при включённом PARSER_AI_FILTER
         if ($aiModerator !== null && $cleanText !== '') {
@@ -209,9 +225,9 @@ try {
             }
         }
 
-        // Если текста нет и ни одно фото не удалось загрузить — пропускаем
-        if ($cleanText === '' && empty($uploadedTokens)) {
-            maxLog("[PARSER_WARN] Нет текста и не удалось загрузить фото для {$sourceChannel}/{$sourceMessageId}", 'parser.log');
+        // Требуем хотя бы одно успешно загруженное фото
+        if (empty($uploadedTokens)) {
+            maxLog("[PARSER_WARN] Не удалось загрузить ни одного фото для {$sourceChannel}/{$sourceMessageId}", 'parser.log');
             cleanupMediaFiles($mediaFiles, $parserDir);
             moveToFailed($jsonFile, $failedDir);
             continue;

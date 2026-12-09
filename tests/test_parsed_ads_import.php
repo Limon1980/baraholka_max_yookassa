@@ -82,6 +82,13 @@ if (!method_exists(Db::class, 'isParsedMessageExists') || !method_exists(Db::cla
     echo "PASS: Методы Db::isParsedMessageExists и Db::createParsedAd определены\n";
 }
 
+// 6. Проверка hasExternalLinks()
+if (!hasExternalLinks('Заходите на https://example.com') || !hasExternalLinks('Канал t.me/test_chan') || hasExternalLinks('Продам пальто, тел 89385151899')) {
+    $errors[] = "FAIL: hasExternalLinks некорректно определяет ссылки";
+} else {
+    echo "PASS: hasExternalLinks корректно фильтрует посты со ссылками\n";
+}
+
 if (!empty($errors)) {
     echo "\nОШИБКИ (" . count($errors) . "):\n" . implode("\n", $errors) . "\n";
     exit(1);
