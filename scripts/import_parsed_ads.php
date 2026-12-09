@@ -228,7 +228,6 @@ try {
         // Требуем хотя бы одно успешно загруженное фото
         if (empty($uploadedTokens)) {
             maxLog("[PARSER_WARN] Не удалось загрузить ни одного фото для {$sourceChannel}/{$sourceMessageId}", 'parser.log');
-            cleanupMediaFiles($mediaFiles, $parserDir);
             moveToFailed($jsonFile, $failedDir);
             continue;
         }
