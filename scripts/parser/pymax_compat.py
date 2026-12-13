@@ -1,12 +1,24 @@
 """
 Совместимость с особенностями Pydantic-схем в maxapi-python (PyMax).
-Делает опциональным поле `intent` в кнопках inline-клавиатуры, чтобы старые
-сообщения ботов в чатах аккаунта не ломали валидацию LoginResponse.
+Делает опциональными поля `intent` (кнопки inline-клавиатуры) и `time` (вложения *Attachment),
+чтобы старые сообщения ботов и стикеры в чатах аккаунта не ломали валидацию LoginResponse.
 """
 
 import importlib
 import pkgutil
 from typing import Any, Optional
+
+
+def _make_field_optional(model_cls: type, field_name: str) -> bool:
+    fields = getattr(model_cls, "model_fields", None)
+    if not fields or field_name not in fields:
+        return False
+    field = fields[field_name]
+    if field.is_required():
+        field.default = None
+        field.annotation = Optional[Any]
+        return True
+    return False
 
 
 def patch_pymax_validation() -> None:
@@ -40,13 +52,9 @@ def patch_pymax_validation() -> None:
 
     patched = False
     for model_cls in models:
-        fields = getattr(model_cls, "model_fields", None)
-        if not fields or "intent" not in fields:
-            continue
-        field = fields["intent"]
-        if field.is_required():
-            field.default = None
-            field.annotation = Optional[Any]
+        if _make_field_optional(model_cls, "intent"):
+            patched = True
+        if model_cls.__name__.endswith("Attachment") and _make_field_optional(model_cls, "time"):
             patched = True
 
     if patched:

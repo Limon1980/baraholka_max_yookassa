@@ -424,11 +424,27 @@ async def process_channels(config: dict) -> None:
             done_event.set()
 
     client_task = asyncio.create_task(client.start())
+    done_task = asyncio.create_task(done_event.wait())
     try:
-        await asyncio.wait_for(done_event.wait(), timeout=120)
-    except asyncio.TimeoutError:
-        logger.error("Таймаут ожидания завершения опроса каналов (120 сек).")
+        done, _ = await asyncio.wait(
+            {client_task, done_task},
+            timeout=120,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if not done:
+            logger.error("Таймаут ожидания завершения опроса каналов (120 сек).")
+        elif client_task in done and not client_task.cancelled():
+            exc = client_task.exception()
+            if exc is not None:
+                logger.error("Ошибка клиента PyMax при запуске/работе: %s", exc, exc_info=exc)
+                raise exc
     finally:
+        if not done_task.done():
+            done_task.cancel()
+            try:
+                await done_task
+            except asyncio.CancelledError:
+                pass
         if not client_task.done():
             client_task.cancel()
             try:
