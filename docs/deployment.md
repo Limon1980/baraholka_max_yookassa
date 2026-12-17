@@ -272,6 +272,9 @@ const OPENROUTER_MAX_RETRIES    = 2;     // Количество попыток 
 const OPENROUTER_RETRY_DELAY_MS = 1500;  // Пауза перед повтором запроса (в миллисекундах)
 const AI_MODERATION_ENABLED     = false; // true: блокировка нарушений и автозапрос оплаты
 const AI_ADVISORY_MODE          = true;  // true: подсказки вердикта ИИ в карточке админа
+const AI_AUTO_QUEUE_FREE        = false; // true: обычные объявления ("free") сразу попадают в очередь
+const AI_AUTO_QUEUE_COMMERCIAL  = false; // true: коммерческие ("commercial") тоже сразу попадают в очередь (при AI_MODERATION_ENABLED = false)
+const AI_AUTO_QUEUE_MIN_CONFIDENCE = 0.80; // Минимальная уверенность ИИ (0.0 - 1.0) для авто-очереди
 
 // === Эквайринг ЮKassa (Банковские карты / СБП / ЮMoney) ===
 const YOOKASSA_ENABLED        = true;  // true: включен прием платежей (включая ручные счета админа)
@@ -311,6 +314,7 @@ const PIN_TARIFF_24H_PRICE      = 300.00;                         // Закре�
 | Сценарий | `AI_MODERATION_ENABLED` | `AI_ADVISORY_MODE` | `YOOKASSA_ENABLED` | `YOOKASSA_AUTO_QUEUE` | Описание поведения |
 |---|:---:|:---:|:---:|:---:|---|
 | **1. Рост базы (Бесплатно)** | `false` | `true` | `false` | — | Все объявления бесплатны. Админ видит в карточке подсказку ИИ (`КОММЕРЦИЯ`/`ЧАСТНОЕ`/`ЗАПРЕЩЕНО`) и сам решает, как модерировать. |
+| **1б. Рост базы + Авто-очередь ИИ** | `false` | `true` | `true`/`false` | `false` | При `AI_AUTO_QUEUE_FREE = true` (и опционально `AI_AUTO_QUEUE_COMMERCIAL = true`) безопасные объявления с уверенностью `>= AI_AUTO_QUEUE_MIN_CONFIDENCE` сразу ставятся в очередь, а админ получает карточку в статусе `queue` для контроля. `banned` и `error` остаются на ручной проверке. |
 | **2. Ручная модерация коммерции (СБП 50 ₽, Текущий боевой)** | `false` | `true` | `true` | `false` | Пользователи не блокируются автоматически. Админ лично решает, кому отправить счет по кнопке `[ 💳 Платное (СБП 50 ₽) ]`. После оплаты через СБП карточка админа обновляется на `✅ Оплачено`, и админ лично нажимает `Опубликовать`. В канале пост публикуется в чистом виде (без пометок оплаты). |
 | **3. Полуавтомат (Авто-запрос оплаты + Админ)** | `true` | `true` | `true` | `false` | Коммерческие посты автоматически требуют 50 ₽. После оплаты пользователем карточка с пометкой `💰 Оплата: ✅ Оплачено` приходит админу в ЛС, и админ лично нажимает `Опубликовать`. |
 | **4. Полный автомат** | `true` | `true` | `true` | `true` | Нарушения (`banned`) блокируются мгновенно. Коммерция после оплаты автоматически поступает в очередь публикации без участия человека. |
@@ -332,6 +336,8 @@ php tests/test_commercial_payment_lifecycle.php  # жизненный цикл �
 php tests/test_yookassa_webhook.php
 php tests/test_stage_5_payment_ui_and_flags.php
 php tests/test_ai_resilience.php
+php tests/test_ai_auto_queue_free.php
+php tests/test_ai_auto_queue_commercial.php
 
 # 5. Тесты форматирования телефонов и неразрывных пробелов (Task 16, 17):
 php tests/test_phone_formatting.php

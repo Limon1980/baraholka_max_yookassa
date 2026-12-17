@@ -160,7 +160,15 @@ php scripts/migrate_21.php
   php tests/test_mcp_demo_tracer.php
   php tests/test_pinned_post_service.php
   php tests/test_comments_moderation.php
+  php tests/test_ai_auto_queue_free.php
+  php tests/test_ai_auto_queue_commercial.php
   ```
+
+### Авто-очередь по результатам ИИ-проверки
+Для снижения нагрузки на ручную модерацию в `config.php` (см. [`config.sample.php`](config.sample.php)) доступны флаги:
+* `AI_AUTO_QUEUE_FREE` (`false` по умолчанию) — автоматическое добавление в очередь публикации обычных объявлений с вердиктом `free`.
+* `AI_AUTO_QUEUE_COMMERCIAL` (`false` по умолчанию) — автоматическое добавление в очередь коммерческих объявлений (`commercial`) на этапе развития доски (при `AI_MODERATION_ENABLED = false`).
+* `AI_AUTO_QUEUE_MIN_CONFIDENCE` (`0.80`) — минимальный порог уверенности ИИ для авто-постановки в очередь; при `banned`, `error` или низкой уверенности объявление направляется администратору.
 
 ---
 
