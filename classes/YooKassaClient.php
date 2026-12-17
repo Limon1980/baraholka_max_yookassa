@@ -19,6 +19,11 @@ class YooKassaClient {
     private int $timeout;
     private bool $testMode;
     private string $lastError = '';
+    private static ?\Closure $globalMockExecutor = null;
+
+    public static function setGlobalMockExecutor(?callable $executor): void {
+        self::$globalMockExecutor = $executor ? \Closure::fromCallable($executor) : null;
+    }
 
     public function __construct(
         ?string $shopId = null,
@@ -159,23 +164,27 @@ class YooKassaClient {
             'Idempotence-Key: ' . $key,
         ];
 
-        $ch = curl_init($this->apiUrl);
-        curl_setopt_array($ch, [
-            CURLOPT_POST           => true,
-            CURLOPT_POSTFIELDS     => json_encode($payload, JSON_UNESCAPED_UNICODE),
-            CURLOPT_HTTPHEADER     => $headers,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_USERPWD        => "{$this->shopId}:{$this->secretKey}",
-            CURLOPT_CONNECTTIMEOUT => $this->connectTimeout,
-            CURLOPT_TIMEOUT        => $this->timeout,
-            CURLOPT_SSL_VERIFYPEER => true,
-        ]);
+        if (self::$globalMockExecutor !== null) {
+            [$response, $curlErrno, $curlError, $httpCode] = (self::$globalMockExecutor)($this->apiUrl, $payload, $headers);
+        } else {
+            $ch = curl_init($this->apiUrl);
+            curl_setopt_array($ch, [
+                CURLOPT_POST           => true,
+                CURLOPT_POSTFIELDS     => json_encode($payload, JSON_UNESCAPED_UNICODE),
+                CURLOPT_HTTPHEADER     => $headers,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_USERPWD        => "{$this->shopId}:{$this->secretKey}",
+                CURLOPT_CONNECTTIMEOUT => $this->connectTimeout,
+                CURLOPT_TIMEOUT        => $this->timeout,
+                CURLOPT_SSL_VERIFYPEER => true,
+            ]);
 
-        $response   = curl_exec($ch);
-        $curlErrno  = curl_errno($ch);
-        $curlError  = curl_error($ch);
-        $httpCode   = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+            $response   = curl_exec($ch);
+            $curlErrno  = curl_errno($ch);
+            $curlError  = curl_error($ch);
+            $httpCode   = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+        }
 
         if ($curlErrno !== 0) {
             $this->lastError = "cURL error ({$curlErrno}): {$curlError}";

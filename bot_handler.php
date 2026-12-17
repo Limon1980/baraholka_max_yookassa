@@ -1177,6 +1177,45 @@ function handleGroupCommentModeration(array $update, MaxApiClient $maxClient, Db
 /**
  * Отправка объявления по стандартному маршруту бесплатной публикации (в ленту через проверку администратором)
  */
+/**
+ * Отправка карточки объявления администратору с сохранением message_id
+ */
+function sendAdminAdCard(
+    int $adId,
+    string|int $userId,
+    array $adInfo,
+    array $photos,
+    string $status,
+    ?int $queuePos,
+    ?array $aiAnalysis,
+    array $adminKeyboard,
+    Db $db,
+    MaxApiClient $maxClient
+): void {
+    $adminUserId = defined('MAX_ADMIN_USER_ID') ? (string)MAX_ADMIN_USER_ID : '';
+    if (!empty($adminUserId) && $adminUserId !== '0') {
+        $userStats = $db->getUserAdStats($userId);
+        $adminText = formatAdminCardPost($adInfo, count($photos), $status, $queuePos, null, $aiAnalysis, $userStats);
+        $adminAttachments = [];
+        foreach ($photos as $p) {
+            $adminAttachments[] = [
+                'type'    => 'image',
+                'payload' => [
+                    'token' => $p['photo_id'],
+                ],
+            ];
+        }
+        $res = $maxClient->sendMessage($adminUserId, $adminText, $adminKeyboard, $adminAttachments);
+
+        if (!empty($res['data']['message']['body']['mid'])) {
+            $mid = $res['data']['message']['body']['mid'];
+            $db->saveAdminCardMessageId($adId, $mid);
+        }
+    } else {
+        maxLog("[WARNING] MAX_ADMIN_USER_ID не настроен в config.php. Модерация пропущена.", 'errors.log');
+    }
+}
+
 function processFreeAdSubmission(
     int $adId,
     string|int $userId,
@@ -1203,12 +1242,14 @@ function processFreeAdSubmission(
         $maxClient->sendAnswer($callbackId, 'Объявление отправлено на модерацию!');
     }
 
-    // ИИ-анализ объявления при включенном режиме советника или модерации
+    // ИИ-анализ объявления при включенном режиме советника, модерации или авто-очереди
     $aiAnalysis = null;
     $aiAdvisoryMode = defined('AI_ADVISORY_MODE') && AI_ADVISORY_MODE;
     $aiModerationEnabled = defined('AI_MODERATION_ENABLED') && AI_MODERATION_ENABLED;
+    $aiAutoQueueFree = defined('AI_AUTO_QUEUE_FREE') && AI_AUTO_QUEUE_FREE;
+    $aiAutoQueueCommercial = defined('AI_AUTO_QUEUE_COMMERCIAL') && AI_AUTO_QUEUE_COMMERCIAL;
 
-    if ($aiAdvisoryMode || $aiModerationEnabled) {
+    if ($aiAdvisoryMode || $aiModerationEnabled || $aiAutoQueueFree || $aiAutoQueueCommercial) {
         try {
             require_once __DIR__ . '/classes/AiModerator.php';
             $aiModerator = new AiModerator();
@@ -1299,6 +1340,52 @@ function processFreeAdSubmission(
         }
     }
 
+    // АВТО-ПОСТАНОВКА В ОЧЕРЕДЬ (AI_AUTO_QUEUE_FREE = true / AI_AUTO_QUEUE_COMMERCIAL = true)
+    $minConfidence = defined('AI_AUTO_QUEUE_MIN_CONFIDENCE') ? (float)AI_AUTO_QUEUE_MIN_CONFIDENCE : 0.80;
+    $confidence = (float)($aiAnalysis['confidence'] ?? 0.0);
+    $verdict = $aiAnalysis['verdict'] ?? '';
+    $isVerdictAllowedForAutoQueue = ($verdict === 'free' && $aiAutoQueueFree)
+        || ($verdict === 'commercial' && $aiAutoQueueCommercial);
+
+    if (
+        $isVerdictAllowedForAutoQueue
+        && !empty($aiAnalysis['success'])
+        && $confidence >= $minConfidence
+        && (int)($adInfo['post'] ?? 0) === 0
+    ) {
+        if (!$db->isInQueue($adId)) {
+            $db->addToQueue($adId);
+        }
+        $db->setAdModeration($adId, 1, 0);
+        $queuePos = $db->getQueuePosition($adId);
+
+        maxLog("[AI Auto-Queue] adId={$adId}, verdict={$verdict}, confidence={$confidence}, queuePos={$queuePos}");
+
+        $queueNotify = "✅ <b>Объявление #{$adId} прошло проверку и добавлено в очередь на публикацию!</b>\n"
+            . "📌 <b>Позиция в очереди:</b> {$queuePos}\n\n"
+            . "Оно будет опубликовано в канале барахолки автоматически по расписанию.";
+
+        if (!empty($msgId)) {
+            $maxClient->editMessage($msgId, $queueNotify, getMaxStartKeyboard());
+        } else {
+            $maxClient->sendMessage((string)$userId, $queueNotify, getMaxStartKeyboard());
+        }
+
+        sendAdminAdCard(
+            $adId,
+            $userId,
+            $adInfo,
+            $photos,
+            'queue',
+            $queuePos,
+            $aiAnalysis,
+            getMaxAdminQueueCardKeyboard($adId),
+            $db,
+            $maxClient
+        );
+        return;
+    }
+
     // СТАНДАРТНЫЙ МАРШРУТ
     $userNotify = "✅ <b>Объявление #{$adId} отправлено на модерацию!</b>\n\n"
         . "Администратор проверит ваше объявление в ближайшее время.\n"
@@ -1312,32 +1399,22 @@ function processFreeAdSubmission(
     }
 
     // Отправка администратору бота (MAX_ADMIN_USER_ID)
-    $adminUserId = defined('MAX_ADMIN_USER_ID') ? (string)MAX_ADMIN_USER_ID : '';
-    if (!empty($adminUserId) && $adminUserId !== '0') {
-        $userStats = $db->getUserAdStats($userId);
-        $adminText = formatAdminCardPost($adInfo, count($photos), 'moderation', null, null, $aiAnalysis, $userStats);
-        $adminAttachments = [];
-        foreach ($photos as $p) {
-            $adminAttachments[] = [
-                'type'    => 'image',
-                'payload' => [
-                    'token' => $p['photo_id'],
-                ],
-            ];
-        }
-        $hasAiError = (($adInfo['ai_verdict'] ?? '') === 'error' || ($aiAnalysis['verdict'] ?? '') === 'error');
-        $payStatus = (int)($adInfo['pay_status'] ?? 0);
-        $pinStatus = $adInfo['pin_status'] ?? 'none';
-        $adminKeyboard = getMaxAdminCardKeyboard($adId, $adInfo['chat_id'] ?? '', $hasAiError, $payStatus, $pinStatus);
-        $res = $maxClient->sendMessage($adminUserId, $adminText, $adminKeyboard, $adminAttachments);
-
-        if (!empty($res['data']['message']['body']['mid'])) {
-            $mid = $res['data']['message']['body']['mid'];
-            $db->saveAdminCardMessageId($adId, $mid);
-        }
-    } else {
-        maxLog("[WARNING] MAX_ADMIN_USER_ID не настроен в config.php. Модерация пропущена.", 'errors.log');
-    }
+    $hasAiError = (($adInfo['ai_verdict'] ?? '') === 'error' || ($aiAnalysis['verdict'] ?? '') === 'error');
+    $payStatus = (int)($adInfo['pay_status'] ?? 0);
+    $pinStatus = $adInfo['pin_status'] ?? 'none';
+    $adminKeyboard = getMaxAdminCardKeyboard($adId, $adInfo['chat_id'] ?? '', $hasAiError, $payStatus, $pinStatus);
+    sendAdminAdCard(
+        $adId,
+        $userId,
+        $adInfo,
+        $photos,
+        'moderation',
+        null,
+        $aiAnalysis,
+        $adminKeyboard,
+        $db,
+        $maxClient
+    );
 }
 
 /**

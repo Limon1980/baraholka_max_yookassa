@@ -50,6 +50,9 @@ const OPENROUTER_MAX_RETRIES    = 2;     // Количество попыток 
 const OPENROUTER_RETRY_DELAY_MS = 1500;  // Пауза перед повтором запроса (в миллисекундах)
 const AI_MODERATION_ENABLED     = false; // Блокировка/авто-оплата выключена по умолчанию
 const AI_ADVISORY_MODE          = false; // Режим советника в карточке админа
+const AI_AUTO_QUEUE_FREE        = false; // true — обычные объявления с вердиктом ИИ "free" сразу добавляются в очередь публикации
+const AI_AUTO_QUEUE_COMMERCIAL  = false; // true — коммерческие объявления (verdict "commercial") тоже сразу добавляются в очередь (актуально на этапе развития при AI_MODERATION_ENABLED = false)
+const AI_AUTO_QUEUE_MIN_CONFIDENCE = 0.80; // Минимальная уверенность ИИ (0.0 - 1.0) для авто-добавления в очередь
 
 // === Эквайринг ЮKassa (Банковские карты / СБП / ЮMoney) ===
 const YOOKASSA_ENABLED        = true;  // Включение модуля оплаты (true - включен, false - выключен)
