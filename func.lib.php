@@ -633,3 +633,64 @@ function resolveCronLockDir(string $primaryDir, string $botRootDir = __DIR__, ?s
 
     return null;
 }
+
+/**
+ * Возвращает публичную ссылку на канал MAX «Анапа Барахолка».
+ */
+function getMaxChannelShareUrl(): string {
+    $channelName = defined('MAX_CHANNEL_NAME') ? trim((string)MAX_CHANNEL_NAME) : '';
+    $channelName = ltrim($channelName, '@');
+    if ($channelName === '' || $channelName === 'your_channel_name') {
+        $channelName = 'channel_anapa_baraholka';
+    }
+    return "https://max.ru/{$channelName}";
+}
+
+/**
+ * Возвращает текст первого реферального сообщения (просьба переслать визитку, без URL).
+ */
+function getChannelReferralPromptText(): string {
+    return "🚀 <b>Хотите продать быстрее?</b>\n"
+        . "Чем больше в канале жителей и гостей Анапы, тем быстрее уходят товары! "
+        . "Перешлите следующее сообщение знакомым, в домовые или районные чаты — так ваше объявление увидят еще больше покупателей:";
+}
+
+/**
+ * Возвращает текст второго реферального сообщения (копируемая визитка канала со ссылкой, без HTML-тегов).
+ */
+function getChannelReferralShareText(): string {
+    $url = getMaxChannelShareUrl();
+    return "Барахолка Анапы в MAX — бесплатное размещение частных объявлений для жителей города и района. "
+        . "Удобная и быстрая подача объявлений прямо через бота, а сам канал работает стабильно и без VPN.\n"
+        . "Присоединяйтесь: {$url}";
+}
+
+/**
+ * Уведомляет автора об успешной публикации объявления и (1 раз в сутки)
+ * отправляет реферальную просьбу с готовой визиткой канала для пересылки.
+ */
+function notifyAuthorAdPublished(
+    MaxApiClient $maxClient,
+    Db $db,
+    string|int $authorChatId,
+    string $successText
+): void {
+    $chatIdStr = (string)$authorChatId;
+    if ($chatIdStr === '') {
+        return;
+    }
+
+    $sendReferral = $db->shouldSendDailyReferralPrompt($authorChatId);
+    $startKb = function_exists('getMaxStartKeyboard') ? getMaxStartKeyboard() : [];
+
+    if ($sendReferral === true) {
+        $maxClient->sendMessage($chatIdStr, $successText, []);
+        $maxClient->sendMessage($chatIdStr, getChannelReferralPromptText(), []);
+        usleep(150000);
+        $maxClient->sendMessage($chatIdStr, getChannelReferralShareText(), $startKb);
+        return;
+    }
+
+    $maxClient->sendMessage($chatIdStr, $successText, $startKb);
+}
+

@@ -105,7 +105,7 @@ try {
     $authorChatId = (string)($adInfo['chat_id'] ?? '');
     if (($adInfo['source_type'] ?? 'bot') !== 'parser' && $authorChatId !== 'parser' && $authorChatId !== '') {
         $authorMsg = "🎉 <b>Ваше объявление #{$postId} опубликовано в канале барахолки!</b>";
-        $maxClient->sendMessage($authorChatId, $authorMsg);
+        notifyAuthorAdPublished($maxClient, $db, $authorChatId, $authorMsg);
     }
 
     // 7. Редактирование карточки в чате администратора

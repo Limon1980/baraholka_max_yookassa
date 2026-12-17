@@ -77,7 +77,7 @@ function adminPublishAd(
     // Уведомление автору
     $authorChatId = $adInfo['chat_id'];
     $authorSuccessMsg = "🎉 <b>Ваше объявление #{$adId} успешно опубликовано в канале!</b>\n\nСпасибо, что пользуетесь нашей барахолкой!";
-    $maxClient->sendMessage((string)$authorChatId, $authorSuccessMsg, getMaxStartKeyboard());
+    notifyAuthorAdPublished($maxClient, $db, $authorChatId, $authorSuccessMsg);
 
     // Обновление карточки админа
     $adminMid = $contextMid ?: $db->getAdminCardMessageId($adId);
@@ -174,7 +174,7 @@ function adminPublishAndPinAd(
     $authorSuccessMsg = "🎉 <b>Ваше объявление #{$adId} успешно опубликовано и закреплено в топе канала на {$hours} ч!</b>\n\n"
         . "🌟 Закреп действует до: <b>{$pinUntilStr}</b>.\n"
         . "Спасибо за использование платного закрепления!";
-    $maxClient->sendMessage((string)$authorChatId, $authorSuccessMsg, getMaxStartKeyboard());
+    notifyAuthorAdPublished($maxClient, $db, $authorChatId, $authorSuccessMsg);
 
     // 5. Обновление карточки модерации администратора
     $adminMid = $contextMid ?: $db->getAdminCardMessageId($adId);

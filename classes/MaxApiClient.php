@@ -204,9 +204,11 @@ class MaxApiClient {
 
         $body = [
             'text'   => $text,
-            'format' => $format,
             'notify' => $notify,
         ];
+        if ($format !== '') {
+            $body['format'] = $format;
+        }
 
         if (!empty($attachments)) {
             $body['attachments'] = $attachments;
@@ -272,9 +274,11 @@ class MaxApiClient {
         }
 
         $body = [
-            'text'   => $text,
-            'format' => $format,
+            'text' => $text,
         ];
+        if ($format !== '') {
+            $body['format'] = $format;
+        }
 
         // Вложения (включая фото или пустой массив для удаления старых интерактивных элементов)
         $body['attachments'] = $attachments;

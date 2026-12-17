@@ -1187,6 +1187,87 @@ class Db {
     }
 
     /**
+     * Проверяет, нужно ли отправлять пользователю ежедневную реферальную просьбу
+     * после публикации объявления (не более 1 раза в сутки по Europe/Moscow),
+     * и атомарно фиксирует факт отправки в bufer_baraholka_bot.
+     */
+    public function shouldSendDailyReferralPrompt(string|int $chatId): bool {
+        if (!$this->isConnected()) {
+            return false;
+        }
+
+        $chatIdStr = (string)$chatId;
+        if ($chatIdStr === '') {
+            return false;
+        }
+
+        $tzName = (defined('BOT_TIMEZONE') && !empty(BOT_TIMEZONE)) ? (string)BOT_TIMEZONE : 'Europe/Moscow';
+        $tzLocal = new \DateTimeZone($tzName);
+        $tzUtc = new \DateTimeZone('UTC');
+        $nowLocal = new \DateTimeImmutable('now', $tzLocal);
+        $todayLocal = $nowLocal->format('Y-m-d');
+        $startUtc = $nowLocal->setTime(0, 0, 0)->setTimezone($tzUtc)->format('Y-m-d H:i:s');
+        $endUtc = $nowLocal->setTime(23, 59, 59)->setTimezone($tzUtc)->format('Y-m-d H:i:s');
+
+        $rows = $this->query(
+            "SELECT COUNT(*) AS cnt
+             FROM base_baraholka
+             WHERE chat_id = :chat_id
+               AND post = 1
+               AND published_at BETWEEN :start_utc AND :end_utc",
+            [
+                ':chat_id'   => $chatIdStr,
+                ':start_utc' => $startUtc,
+                ':end_utc'   => $endUtc,
+            ]
+        );
+        $cnt = (int)($rows[0]['cnt'] ?? 0);
+        if ($cnt > 1) {
+            return false;
+        }
+
+        try {
+            $sth = $this->dbh->prepare(
+                "SELECT last_referral_prompt_date FROM bufer_baraholka_bot WHERE chat_id = :chat_id LIMIT 1"
+            );
+            $sth->execute([':chat_id' => $chatIdStr]);
+            $userRow = $sth->fetch(PDO::FETCH_ASSOC);
+
+            if ($userRow === false) {
+                return ($cnt === 1);
+            }
+
+            $lastDate = $userRow['last_referral_prompt_date'] ?? null;
+            if ($lastDate === $todayLocal) {
+                return false;
+            }
+
+            $updateSth = $this->dbh->prepare(
+                "UPDATE bufer_baraholka_bot
+                 SET last_referral_prompt_date = :today_local_set
+                 WHERE chat_id = :chat_id
+                   AND (last_referral_prompt_date IS NULL OR last_referral_prompt_date < :today_local_cmp)"
+            );
+            $updateSth->execute([
+                ':today_local_set' => $todayLocal,
+                ':today_local_cmp' => $todayLocal,
+                ':chat_id'         => $chatIdStr,
+            ]);
+
+            return ($updateSth->rowCount() > 0);
+        } catch (\PDOException $e) {
+            $sqlState = (string)$e->getCode();
+            $msg = $e->getMessage();
+            if ($sqlState === '42S22' || str_contains($msg, 'Unknown column')) {
+                $this->logError("Warning (shouldSendDailyReferralPrompt fallback): " . $msg);
+                return ($cnt === 1);
+            }
+            $this->logError("shouldSendDailyReferralPrompt error: " . $msg);
+            return false;
+        }
+    }
+
+    /**
      * Логирование ошибок БД
      */
     private function logError(string $message): void {

@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS `bufer_baraholka_bot` (
     `comand` VARCHAR(64) NOT NULL DEFAULT '' COMMENT 'Текущее состояние мастера (/adds, /stepone, /addphoto)',
     `status` INT NOT NULL DEFAULT 1,
     `is_active` TINYINT NOT NULL DEFAULT 1 COMMENT 'Флаг активности пользователя для рассылок (1 - активен, 0 - заблокировал бота)',
+    `last_referral_prompt_date` DATE DEFAULT NULL COMMENT 'Дата последней отправки реферальной просьбы (Europe/Moscow)',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Дата первого контакта с ботом',
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX `idx_bufer_active` (`is_active`)
